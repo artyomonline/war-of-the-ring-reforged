@@ -1,47 +1,55 @@
-# War of the Ring Reforged
+# War of the Ring Reforged – Mac build
 
 <p align="center">
-  <img src="docs/screenshots/main-menu.jpg" alt="The main menu over the Barad-dûr scene and its orc army, rendered from the original game's files" width="100%">
+  <img src="docs/screenshots/main-menu.jpg" alt="The main menu over the Barad-dûr scene and its orc army" width="100%">
 </p>
 
-A from-scratch remake of **The Lord of the Rings: War of the Ring** (Liquid Entertainment, 2003),
-the real-time strategy game, on a new engine built with Godot 4 and C#. It plays from your own
-installed copy of the original: maps, units, models, sounds and text are read straight from the
-install as you play, and nothing is copied out of it or changed.
+**The Lord of the Rings: War of the Ring** (2003), the real-time strategy game, running natively on
+Apple Silicon Macs. Both campaigns, skirmish against bots and two-player games over a local network.
 
-Unofficial, non-commercial fan project. It contains no game content and needs a legally obtained
-copy of the original game — see [NOTICE.md](NOTICE.md).
+### [Download for Mac](https://github.com/artyomonline/war-of-the-ring-reforged/releases/latest)
 
-## Progress
+This is a fork of [War of the Ring Reforged](https://github.com/genikaro/war-of-the-ring-reforged)
+by genikaro, who rebuilt the game's engine from scratch in Godot. On Windows, look at his
+[One Patch](https://github.com/genikaro/war-of-the-ring-mod-manager) for the original game.
 
-### Status: not in active development
+Unofficial, non-commercial fan project. It contains no game content and needs your own legally
+obtained copy of the original – see [NOTICE.md](NOTICE.md).
 
-The project is paused where it stands; see [Why this exists](#why-this-exists). Forks, issues and
-pull requests are still welcome.
+## What this fork adds
 
-| Part | Progress | Where it stands |
-| --- | --- | --- |
-| Engine | <img src="docs/progress/70.svg" alt="70%" width="240"> | Reads the original's archives, database, models, maps, audio and text; deterministic simulation, rendering, fog of war, HUD, menus and launcher. Works, needs polishing. |
-| Campaign | <img src="docs/progress/80.svg" alt="80%" width="240"> | The Good (11 missions) and Evil (10) campaigns and their tutorials, run by the install's own mission scripts: objectives, scenes, briefings, difficulty, saves. Playable, needs play-testing. See [docs/CAMPAIGN.md](docs/CAMPAIGN.md). |
-| Skirmish | <img src="docs/progress/80.svg" alt="80%" width="240"> | The install's maps against bots, as Good or Evil: economy, construction, research, heroes, abilities, places of power. Playable, needs polishing. |
-| Multiplayer | <img src="docs/progress/50.svg" alt="50%" width="240"> | Two players on one local network, with or without bots, each side or allied. No internet play. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md). |
+- **Mac build** for Apple Silicon, no Windows or emulator needed to play.
+- **Good and Evil campaigns** (11 and 10 missions) with tutorials, run by the original's own mission
+  scripts. See [docs/CAMPAIGN.md](docs/CAMPAIGN.md).
+- **Two players on one network**, against each other or together against bots. See
+  [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
+- **Closer to the original**: effects, animals, projectiles, squad movement, building and the
+  patch 1.01 balance.
 
-## Why this exists
+## How to play
 
-This was an experiment during the boom of "reverse engineer everything with AI". I wanted to take
-a dead game — one that doesn't run well on modern systems and lacks many of the features we've got
-used to in modern RTS games — and remake it from scratch on a different engine.
+**You need** a Mac with an Apple chip (M1 or newer), macOS 14 or newer, and the *installed* folder of
+the original game. A disc image alone is not enough: the original's installer does not run on macOS,
+so install the game on a Windows computer and copy its folder over.
 
-I spent several weeks on this project, and I remember how amazed I was on the second day of
-development, when I already had a playable prototype. However, the more days I spent on it, the
-clearer it became that I wouldn't be able to fully finish it: there are so many details to
-reproduce to make a 1-to-1 copy of the original game. And I can't spend more time on it — I'm just
-a working father with a $20 Claude subscription, not some AI power user with endless free time,
-ready to decompile GTA 6 or something.
+1. [Download](https://github.com/artyomonline/war-of-the-ring-reforged/releases/latest) and unzip
+   the archive.
+2. Drag the folder `War of the Ring Reforged` into Applications and start the app from there.
+3. If macOS blocks it: System Settings > Privacy & Security > **Open Anyway**. The app is not signed
+   with an Apple developer account. More help is in [docs/MAC.md](docs/MAC.md).
+4. On the first start, choose the original game's folder: the one with `Archives` and `Database`. The
+   campaigns also need its `Scripts` and `Movies`.
 
-So for now I've stopped where I am: I've mostly built the engine and the Skirmish mode. It works
-nicely, but still needs some polishing. I'll keep this project public — if anyone wants to use or
-expand it, I'm happy to support.
+The controls are in the `README.txt` inside the archive.
+
+## What to expect
+
+- Every campaign mission starts and runs its opening minutes in an automatic test, but not every
+  mission has been played by hand to the end.
+- Played on two M4 MacBooks. Not tried on other Apple chips.
+- No internet play, only a local network. The Windows build of this fork has not been tested.
+
+Built with Claude: around 50 hours of coding and testing.
 
 ## Screenshots
 
@@ -66,40 +74,12 @@ expand it, I'm happy to support.
   </tr>
 </table>
 
-Every picture is the engine running with the owner's copy of the game; the art is the
+The pictures come from the original project. Every one is the engine running with the owner's copy of the game; the art is the
 original's, read from the install as the game plays.
-
-## Getting started
-
-**You need** Windows 10 or 11 (64-bit) and your own installed copy of *The Lord of the Rings: War
-of the Ring*. English and Russian installs have been tested. Nothing else: .NET is included.
-
-1. Download the newest `WarOfTheRingReforged-build-<N>-win64.zip` from
-   [Releases](https://github.com/genikaro/war-of-the-ring-reforged/releases).
-2. Unzip it anywhere, but not inside the original game's folder.
-3. Run `WarOfTheRingReforged.exe`.
-4. The launcher looks for your game. If the game folder is empty, click **Browse** and pick the
-   folder that has `Archives` and `Database` in it.
-5. Click **Start Reforged**, then choose **Skirmish** in the main menu.
-
-The launcher remembers your game folder next time. The controls are those of a classic RTS; the
-full list is in [docs/README.md](docs/README.md#controls).
-
-**Something went wrong?** Start `WarOfTheRingReforged.console.exe` instead to see the log, and
-[open an issue](https://github.com/genikaro/war-of-the-ring-reforged/issues) with the build number
-(it's in the zip's name) and `logs\godot.log` from
-`%APPDATA%\Godot\app_userdata\War of the Ring Reforged`. Deleting that folder resets
-all settings; nothing is ever written into the game's folder.
-
-### On a Mac
-
-Needs an Apple Silicon Mac (M1 or newer) with macOS 14 or newer, and the files of an installed original (the folder with
-`Archives` and `Database`; `Scripts` and `Movies` for the campaigns). [docs/MAC.md](docs/MAC.md) tells how to install, what to
-do when macOS blocks the app, and how to build it.
 
 ## Debug mode
 
-Debug mode unlocks the testing tools. Start the game with `-Debug`:
+Debug mode unlocks the testing tools. Start the game with `-Debug`; on Windows:
 
 ```powershell
 .\WarOfTheRingReforged.exe -Debug
@@ -122,6 +102,8 @@ In debug mode:
 **F10** hides or shows the whole interface, in any mode, which is handy for screenshots.
 
 ## Building from source
+
+For a Mac build see [docs/MAC.md](docs/MAC.md#build). On Windows:
 
 You need Windows, [Godot 4.7.2 .NET](https://godotengine.org/download/windows/) and the .NET 10
 SDK. Python 3.13 with Pillow and NumPy is only needed for the format tools in `tools/`.
@@ -175,10 +157,9 @@ original-game research notes; those stay local and are not part of the repositor
 
 ## Contributing
 
-Forks, fixes and new features are welcome. Open an
-[issue](https://github.com/genikaro/war-of-the-ring-reforged/issues) or a pull request; the
-[roadmap](docs/ROADMAP.md) lists what is missing. Contributions are accepted under the project's
-license, GPL-3.0-or-later.
+Pull requests are welcome, here or in the
+[original project](https://github.com/genikaro/war-of-the-ring-reforged). Contributions are accepted
+under the project's license, GPL-3.0-or-later.
 
 ## License
 
