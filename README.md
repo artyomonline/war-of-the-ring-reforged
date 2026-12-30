@@ -28,17 +28,17 @@ obtained copy of the original – see [NOTICE.md](NOTICE.md).
 
 ## How to play
 
-**You need** a Mac with an Apple chip (M1 or newer), macOS 14 or newer, and the *installed* folder of
-the original game. A disc image alone is not enough: the original's installer does not run on macOS,
-so install the game on a Windows computer and copy its folder over.
+**You need** a Mac with an Apple chip (M1 or newer), macOS 14 or newer, and your own copy of the
+original game. No Windows and no installation: the files on the first disc (Install) are ready to use.
 
 1. [Download](https://github.com/artyomonline/war-of-the-ring-reforged/releases/latest) and unzip
    the archive.
 2. Drag the folder `War of the Ring Reforged` into Applications and start the app from there.
 3. If macOS blocks it: System Settings > Privacy & Security > **Open Anyway**. The app is not signed
    with an Apple developer account. More help is in [docs/MAC.md](docs/MAC.md).
-4. On the first start, choose the original game's folder: the one with `Archives` and `Database`. The
-   campaigns also need its `Scripts` and `Movies`.
+4. Copy `AIPlayers`, `Archives`, `Database` and `Scripts` from the original's first disc into one
+   folder on your Mac. The second disc is not needed.
+5. On the first start, choose that folder.
 
 The controls are in the `README.txt` inside the archive.
 

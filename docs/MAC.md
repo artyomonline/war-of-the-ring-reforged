@@ -6,11 +6,14 @@ Apple Silicon (M1 or newer), macOS 14 or newer. Played on two M4 MacBooks; not t
 
 1. Unzip the archive and drag the folder `War of the Ring Reforged` into Applications.
 2. Start the app from there, not from Downloads.
-3. On the first start, choose the folder of the original game: the one that holds `Archives` and `Database`. A folder named
-   `War of the Ring Data` beside the app is found without asking.
+3. Copy `AIPlayers`, `Archives`, `Database` and `Scripts` from the original's first disc (Install) into one folder on the
+   Mac. They lie on the disc unpacked, so the original's installer, which does not run on macOS, is not needed. Neither is
+   the second disc (Play). An installed copy from a Windows computer works too.
+4. On the first start, choose that folder. If it is named `War of the Ring Data` and lies beside the app, it is found
+   without asking.
 
-The original's installer does not run on macOS. Take the installed folder from a Windows computer; the campaigns also need its
-`Scripts` and `Movies` folders.
+Checked with the English US discs. The films before the first missions are left out: Godot cannot play the original's
+Bink video.
 
 ## If macOS blocks it
 
