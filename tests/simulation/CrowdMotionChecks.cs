@@ -36,7 +36,7 @@ static class CrowdMotionChecks
                 }
                 last[u.Id]=(dx,dz,u.Goal);
                 trajectory.Append($"{u.X},{u.Z};");
-                foreach (var other in world.Units.Where(o=>o.Id>u.Id)) safe &= !SimWorld.BodiesOverlap(u,other);
+                foreach (var other in world.Units.Where(o=>o.Id>u.Id)) safe &= !world.BodiesOverlap(u,other);
             }
             maxWidth=Math.Max(maxWidth,(world.Units.Max(u=>u.Z)-world.Units.Min(u=>u.Z))/1000d);
             if (world.Units.All(u=>u.Goal<0) && firstArrival<0) firstArrival=world.Tick;
@@ -89,7 +89,7 @@ static class CrowdMotionChecks
             groupRegrouped |= members.Any(u=>u.AttackMoveReturning);
             groupHits+=group.CombatEvents.Count(e=>e.Kind==CombatEventKind.Hit && e.Unit<18);
             foreach (var a in members) foreach (var b in group.Units.Where(u=>u.Id>a.Id))
-                if (SimWorld.BodiesOverlap(a,b)) throw new Exception($"attack-move regrouping overlap tick{tick}: {a.Id} ({a.X},{a.Z}) node{a.Node}/{a.TransitNode} ground{a.GroundSegment} returning{a.AttackMoveReturning} samples {string.Join(';',a.Movement)}, {b.Id} ({b.X},{b.Z}) node{b.Node}/{b.TransitNode} ground{b.GroundSegment} returning{b.AttackMoveReturning} samples {string.Join(';',b.Movement)}, gap{Math.Sqrt(SimWorld.SeparationSquared(a,b))}");
+                if (group.BodiesOverlap(a,b)) throw new Exception($"attack-move regrouping overlap tick{tick}: {a.Id} ({a.X},{a.Z}) node{a.Node}/{a.TransitNode} ground{a.GroundSegment} returning{a.AttackMoveReturning} samples {string.Join(';',a.Movement)}, {b.Id} ({b.X},{b.Z}) node{b.Node}/{b.TransitNode} ground{b.GroundSegment} returning{b.AttackMoveReturning} samples {string.Join(';',b.Movement)}, gap{Math.Sqrt(SimWorld.SeparationSquared(a,b))}");
         }
         Console.WriteLine($"CROWD_ATTACK_MOVE width={width:F2}m arrived={group.Units.Take(18).Count(u=>u.Goal<0)} regrouped={groupRegrouped} hits={groupHits}");
         if (group.Units.Take(18).Any(u=>u.Order!=OrderKind.Idle)) Console.WriteLine(string.Join(';',group.Units.Take(18).Where(u=>u.Order!=OrderKind.Idle).Select(u=>$"{u.Id} {u.X},{u.Z} order{u.Order} goal{u.Goal} target{u.Target} origin{u.AttackMoveOrigin} returning{u.AttackMoveReturning} destination{u.OrderDestination}")));

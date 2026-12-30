@@ -149,7 +149,7 @@ public partial class Main
             catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or KeyNotFoundException or InvalidCastException
                 or FormatException or IndexOutOfRangeException or ArgumentException or InvalidOperationException or NullReferenceException)
             {
-                GD.PushWarning($"Combat: cannot build the rules from the install ({error.Message})");
+                GD.PushWarning($"Combat: cannot build the rules from the install ({error})");
                 return null;
             }
         }));
@@ -189,7 +189,7 @@ public partial class Main
     {
         if (install != null && _installModels?.Install == install) return;
         _installModels?.Archives.Dispose();
-        _installModels = null;
+        _installModels = null; InstallArt.Use(null,null);
         _installMap = null;
         _installPreviews = null;
         InstallFiles.UseFrontEnd(null);
@@ -208,7 +208,7 @@ public partial class Main
             var audio = new PackAudio(db,archives);
             var images = new PackImages(db,archives);
             images.AddCorruptionTiles();
-            _installModels = (install,archives,db,models,audio,images,new PackMap(db,archives));
+            _installModels = (install,archives,db,models,audio,images,new PackMap(db,archives)); InstallArt.Use(archives,db);
             SetupScreen.InstallMaps = InstallMapPreviews; // Build-210: the setup screens list the install's maps.
             // Build-212: the menus' art, font, scene and sky; the index is made in the background, the files on request.
             var frontEnd = Task.Run(() => { var front = new PackFrontEnd(db,archives); front.Index(); return front; });

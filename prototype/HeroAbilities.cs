@@ -1,3 +1,4 @@
+using Reforged.Input;
 using Godot;
 using Reforged.Simulation;
 using Reforged.Rendering;
@@ -5,7 +6,6 @@ using Reforged.Rendering;
 public partial class Main
 {
     private int _pendingAbilityCaster = -1, _pendingAbilitySlot = -1;
-    private readonly List<(Label3D Label,int EndTick)> _healLabels = [];
     private readonly List<(int EventId,AudioStreamWav Stream,float VolumeDb)> _abilitySounds = [];
     private HealingEffect.Layer[] _healingLayers = [];
     private double _healingDuration, _healingTime;
@@ -20,6 +20,28 @@ public partial class Main
     private ConstructionSite? BloodPostAt(Vector2 point,SimUnit caster)
         => CaptureSiteAt(point) is { } id && _world!.ConstructionSites.TryGetValue(id,out var post) && _world.ValidBloodPost(caster.Team,post) ? post : null;
 
+    /// <summary>The unit whose card (in the console or among the heroes at the side) is pointed at while a spell seeks its target, or -1:
+    /// a card stands for its unit, and for the ground he stands on.</summary>
+    private int _carded = -1;
+    private SimUnit? Carded => _carded >= 0 && _world != null && _carded < _world.Units.Count && _world.Units[_carded] is { Present: true,Health: > 0 } unit ? unit : null;
+    private SimUnit? AimedUnit(Vector2 point) => _carded >= 0 ? Carded : UnitAt(point);
+    private NavigationHit? CardedGround => Carded is { } unit ? new(unit.Node,new(unit.X/1000f,unit.Y/1000f,unit.Z/1000f),0,true) : null;
+    private int CardUnderPointer() { var hovered = GetViewport().GuiGetHoveredControl(); return _commands.CardUnder(hovered) is >= 0 and var card ? card : _heroBar.CardUnder(hovered); }
+    /// <summary>A click on a card: the target of the spell in hand. False when none is.</summary>
+    /// <summary>A click on the card of someone in the squad keeps the squad and turns the ability grid to that kind; a double-click takes that one unit, Ctrl with a click the whole kind.</summary>
+    private bool FocusCard(int id)
+    {
+        if (_world == null || _selected.Count < 2 || !_selected.Contains(id) || !LivingFriendly(id)) return false;
+        ClearConstructionTargeting(); _orders.Cancel(); _commands.FocusKind = _world.Units[id].Definition.Name; return true;
+    }
+
+    private bool TargetCard(int id,bool right = false)
+    {
+        if (_orders.Pending is not (OrderKind.UseAbility or OrderKind.UseGlobalPower) || id < 0) return false;
+        if (!_settings.LeftClickStyle && !right) { CancelTargeting(); return true; }
+        _carded = id; if (_orders.Pending == OrderKind.UseAbility) TargetAbility(default); else TargetGlobalPower(default); _carded = -1; return true;
+    }
+
     private void UpdateAbilityCursor()
     {
         if (_pendingGlobalPower >= 0 && _orders.Pending != OrderKind.UseGlobalPower) _pendingGlobalPower = -1;
@@ -30,9 +52,17 @@ public partial class Main
         bool overInterface = _gameMenu.Visible || GetViewport().GuiGetHoveredControl() != null
             || _commands.IsVisibleInTree() && _commands.GetGlobalRect().HasPoint(_pointerPosition)
             || _toolsPanel.IsVisibleInTree() && _toolsPanel.GetGlobalRect().HasPoint(_pointerPosition);
+        _carded = _orders.Pending is OrderKind.UseAbility or OrderKind.UseGlobalPower && !_gameMenu.Visible ? CardUnderPointer() : -1; if (_carded >= 0) overInterface = false;
+        try { AimCursor(overInterface); } finally { _carded = -1; }
+        ShowHoveredAbility();
+    }
+
+    private void AimCursor(bool overInterface)
+    {
         if (_orders.Pending is not (OrderKind.UseAbility or OrderKind.UseGlobalPower or OrderKind.UsePlacePower))
-        { _commands.UpdateCursor(_orders.Pending,overInterface:overInterface); return; }
+        { _commands.UpdateCursor(_orders.Pending,overInterface:overInterface,hover:_orders.Pending == null && !overInterface ? HoverCursor() : null); return; }
         if (_orders.Pending == OrderKind.UseGlobalPower) { UpdateGlobalPowerCursor(overInterface); return; }
+        if (_orders.Pending == OrderKind.UsePlacePower && _pendingCatapult >= 0) { UpdateCatapultCursor(overInterface); return; }
         if (_orders.Pending == OrderKind.UsePlacePower) { UpdatePlacePowerCursor(overInterface); return; }
         bool? valid = null;
         if (!LivingFriendly(_pendingAbilityCaster)) { CancelTargeting(); _commands.UpdateCursor(null); return; }
@@ -44,13 +74,13 @@ public partial class Main
             else if (ability.GroundTarget && AbilityGroundAt(_pointerPosition) is { } ground)
             {
                 valid = _world.ValidGroundAbilityTarget(caster,ability,ground.Node) && !caster.Casting && caster.AbilityReadyAt[ability.Slot] <= _world.Tick;
-                ShowAbilityArea(ground.Position,ability.AreaRadiusMm,valid == true);
+                ShowAbilityArea(ground.Position,ability.AreaRadiusMm,valid == true,SpellDecal(ability.Id));
             }
-            else if (ability.Kind == AbilityKind.BloodMark && UnitAt(_pointerPosition) == null)
+            else if (ability.Kind == AbilityKind.BloodMark && AimedUnit(_pointerPosition) == null)
                 valid = BloodPostAt(_pointerPosition,caster) != null && !caster.Casting && caster.AbilityReadyAt[ability.Slot] <= _world.Tick;
             else
             {
-                var target = UnitAt(_pointerPosition);
+                var target = AimedUnit(_pointerPosition);
                 if (target != null) valid = ReachableAbilityTarget(caster,ability,target) && (!caster.Casting || ability.Kind == AbilityKind.HealingHerbs && caster.RedirectableHerbs)
                     && caster.AbilityReadyAt[ability.Slot] <= _world.Tick;
             }
@@ -62,8 +92,9 @@ public partial class Main
     {
         if (_world == null) return;
         var selected = _world.Units.Where(u => _selected.Contains(u.Id) && u.Present).ToArray();
-        var caster = CommandPanel.AbilitySource(selected,PlayerTeam);
+        var caster = _commands.AbilitySource(selected,PlayerTeam);
         if (caster?.Ability(slot) is not {} ability) return;
+        if (_orders.Pending == OrderKind.UseAbility && _pendingAbilityCaster == caster.Id && _pendingAbilitySlot == slot) { CancelTargeting(); return; } // the same button again gives it up
         var candidates = selected.Where(u => u.Team == PlayerTeam && u.Ability(slot) != null).ToArray();
         if (!caster.AbilityPurchased(ability))
         {
@@ -116,6 +147,9 @@ public partial class Main
         _status = ability.Name+AbilityTargetPrompt(ability);
     }
 
+    /// <summary>A target the power cannot take. In the original's own way the click ends the aiming (Rings.exe 0x4b32bf); with the left-click style the power waits for another.</summary>
+    private void Unfit(string why) { if (_settings.LeftClickStyle) _status = why; else { CancelTargeting(); Notify(why); } }
+
     private void TargetAbility(Vector2 point)
     {
         if (_world == null || !LivingFriendly(_pendingAbilityCaster)) { CancelTargeting(); return; }
@@ -123,23 +157,23 @@ public partial class Main
         if (ability?.BuildingTarget == true)
         {
             if (CaptureSiteAt(point) is not { } site || !_world.ValidCaptureTarget(caster,ability,site))
-            { _status = ability.Name+AbilityTargetPrompt(ability); return; }
+            { Unfit(ability.Name+AbilityTargetPrompt(ability)); return; }
             _world.EnqueueAbility(PlayerTeam,[caster.Id],ability.Slot,site); _orders.Cancel();
             _status = ability.Name+(_paused ? " queued (paused)" : ""); return;
         }
         if (ability?.GroundTarget == true)
         {
             if (AbilityGroundAt(point) is not { } ground || !_world.ValidGroundAbilityTarget(caster,ability,ground.Node))
-            { _status = ability.Name+": choose a reachable point on the battlefield"; return; }
+            { Unfit(ability.Name+": choose a reachable point on the battlefield"); return; }
             if (caster.AbilityReadyAt[ability.Slot] > _world.Tick || caster.Casting) { CancelTargeting(); return; }
             _world.EnqueueGroundAbility(PlayerTeam,caster.Id,ability.Slot,ground.Node,(int)(ground.Position.X*1000),(int)(ground.Position.Z*1000));
             _orders.Cancel(); if (_abilityAreaPreview != null) _abilityAreaPreview.Visible = false;
             _status = ability.Name+(_paused ? " queued (paused)" : ""); return;
         }
-        if (ability?.Kind == AbilityKind.BloodMark && UnitAt(point) == null)
+        if (ability?.Kind == AbilityKind.BloodMark && AimedUnit(point) == null)
         {
             // The post half of Blood Mark: one of the caster's own War Posts, cast as a ground order at the post.
-            if (BloodPostAt(point,caster) is not { } post) { _status = ability.Name+AbilityTargetPrompt(ability); return; }
+            if (BloodPostAt(point,caster) is not { } post) { Unfit(ability.Name+AbilityTargetPrompt(ability)); return; }
             if (caster.AbilityReadyAt[ability.Slot] > _world.Tick || caster.Casting) { CancelTargeting(); return; }
             var nav = _world.Navigation.ForBody(caster.Definition.BodyRadiusMm,caster.Definition.BodyHeightMm);
             int stand = nav.Nearest(_world.Navigation.Cell(post.X,post.Z),connectedTo: caster.Node);
@@ -147,9 +181,9 @@ public partial class Main
             _world.EnqueueGroundAbility(PlayerTeam,caster.Id,ability.Slot,stand,post.X,post.Z); _orders.Cancel();
             _status = ability.Name+(_paused ? " queued (paused)" : ""); return;
         }
-        var target = UnitAt(point);
+        var target = AimedUnit(point);
         if (ability == null || target == null || !_world.ValidAbilityTarget(caster,ability,target))
-        { _status = ability?.Name+(ability == null ? "" : AbilityTargetPrompt(ability)); return; }
+        { Unfit(ability?.Name+(ability == null ? "" : AbilityTargetPrompt(ability))); return; }
         if (caster.AbilityReadyAt[ability.Slot] > _world.Tick || caster.Casting && !(ability.Kind == AbilityKind.HealingHerbs && caster.RedirectableHerbs)) { CancelTargeting(); return; }
         if (!_world.Navigation.ForBody(caster.Definition.BodyRadiusMm,caster.Definition.BodyHeightMm).IsConnected(caster.Node,target.Node))
         { _status = ability.Name+": target cannot be reached"; return; }
@@ -173,7 +207,7 @@ public partial class Main
         PresentGlobalPowerEvents();
         PresentHeroSkillEvents();
         PresentElvenEvents();
-        PresentNatureEvents();
+        PresentNatureEvents(); PresentSpellEvents();
         foreach (var toggle in _world!.AbilityEvents.Where(e => e.Kind is AbilityEventKind.RingOn or AbilityEventKind.RingOff))
             if (_world.Units[toggle.Unit].Ability(toggle.Slot)?.SoundEvents is [int on,int off])
                 PlayAbilitySound([toggle.Kind == AbilityEventKind.RingOn ? on : off],0,UnitPosition(_world.Units[toggle.Unit]));
@@ -182,46 +216,25 @@ public partial class Main
         foreach (var effect in _world.AbilityEvents.Where(e => e.Kind == AbilityEventKind.Heal))
         {
             var target = _world.Units[effect.Target];
-            var label = new Label3D { Text = string.Create(System.Globalization.CultureInfo.InvariantCulture,$"+{effect.HealthMilli/1000m:0.#}"),FontSize = 44,PixelSize = .018f,
-                Modulate = new Color("b4ff93"),OutlineModulate = new Color("173312"),OutlineSize = 9,
-                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,NoDepthTest = true,
-                Position = UnitPosition(target)+Vector3.Up*(target.Definition.BodyHeightMm/1000f+.6f) };
-            AddChild(label); _healLabels.Add((label,_world.Tick+24));
-            if (_healingLayers.Length > 0)
+            if (_world.Units[effect.Unit].Ability(effect.Slot)?.Kind == AbilityKind.Heal && PlaySpellEffect(171,effect.Target,UnitPosition(target))) { }
+            else if (_healingLayers.Length > 0)
             {
                 var visual = new HealingEffect(effect.Target,effect.Tick/(double)SimWorld.TicksPerSecond,_healingDuration,_healingLayers);
                 AddChild(visual.Root); _healingEffects.Add(visual);
             }
             PlayAbilitySound(_world.Units[effect.Unit].Ability(effect.Slot)?.SoundEvents,effect.Unit,UnitPosition(target));
         }
-        foreach (var armor in _world.AbilityEvents.Where(e => e.Kind == AbilityEventKind.Armor))
-        {
-            var dummy = _world.Units[armor.Unit];
-            var label = new Label3D { Text = string.Create(System.Globalization.CultureInfo.InvariantCulture,$"Armor {armor.HealthMilli/1000m:0.#}"),FontSize = 40,PixelSize = .018f,
-                Modulate = new Color("e6dcb4"),OutlineModulate = new Color("2a2418"),OutlineSize = 9,
-                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,NoDepthTest = true,
-                Position = UnitPosition(dummy)+Vector3.Up*(dummy.Definition.BodyHeightMm/1000f+.6f) };
-            AddChild(label); _healLabels.Add((label,_world.Tick+24));
-        }
         foreach (var ward in _world.AbilityEvents.Where(e => e.Kind == AbilityEventKind.Ward))
         {
-            // ponytail: the source particle effects (160, 329) are not imported; a label marks the cast.
             var caster = _world.Units[ward.Unit];
-            var label = new Label3D { Text = caster.Ability(ward.Slot)?.Name ?? "",FontSize = 40,PixelSize = .018f,
-                Modulate = new Color("bfe6ff"),OutlineModulate = new Color("10283a"),OutlineSize = 9,
-                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,NoDepthTest = true,
-                Position = UnitPosition(caster)+Vector3.Up*(caster.Definition.BodyHeightMm/1000f+.6f) };
-            AddChild(label); _healLabels.Add((label,_world.Tick+40));
             PlayAbilitySound(caster.Ability(ward.Slot)?.SoundEvents,ward.Unit,UnitPosition(caster));
         }
-        foreach (var flash in _healLabels.Where(f => _world.Tick >= f.EndTick).ToArray())
-        { flash.Label.QueueFree(); _healLabels.Remove(flash); }
     }
 
     private void PresentHealingEffects()
     {
         if (_world == null) return;
-        double fraction = _paused ? 1 : Engine.GetPhysicsInterpolationFraction();
+        double fraction = Held ? 1 : Engine.GetPhysicsInterpolationFraction();
         _healingTime = Math.Max(_healingTime,(_world.Tick-1+fraction)/SimWorld.TicksPerSecond);
         foreach (var effect in _healingEffects.ToArray())
         {

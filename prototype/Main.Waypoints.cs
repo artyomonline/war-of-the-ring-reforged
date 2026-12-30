@@ -52,7 +52,8 @@ public partial class Main
         var flags = new List<Vector3>();
         _hud.Waypoints.Clear(); _hud.WaypointMarks.Clear();
         // Units sharing the same commands share one line: each point is where their own slots average out.
-        foreach (var chain in world.Units.Where(u => u.Team == PlayerTeam && u.Present && _selected.Contains(u.Id) && (u.OrderQueue.Count > 0 || shift))
+        // A scene has none of the player's marks.
+        if (!MissionScene) foreach (var chain in world.Units.Where(u => u.Team == PlayerTeam && u.Present && _selected.Contains(u.Id) && (u.OrderQueue.Count > 0 || shift))
             .Select(u => (Unit: u,Steps: Waypoints(u))).Where(c => c.Steps.Count > 0)
             .GroupBy(c => string.Join(',',c.Steps.Select(s => s.Sequence))))
         {

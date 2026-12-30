@@ -91,19 +91,16 @@ public partial class Main
     /// heads the panel's queue and is cancelled last by Backspace.</summary>
     private void CancelTraining(int index)
     {
-        // An upgrade or a research in progress heads the panel's queue.
-        if (SelectedOwnSite() is { } site && (site.Upgrading || site.Research != null))
-        {
-            if (index == 0 || index < 0 && SelectedProducer() is not { Queue.Count: > 0 })
-            {
-                _world!.Enqueue(PlayerTeam,[],site.Upgrading ? OrderKind.CancelUpgrade : OrderKind.CancelResearch,target: site.Id);
-                _status = (site.Upgrading ? "Upgrade" : "Research")+" cancellation queued"; return;
-            }
-            if (index > 0) index--;
-        }
-        if (SelectedProducer() is not { Queue.Count: > 0 } producer) return;
-        _world!.Enqueue(PlayerTeam,[],OrderKind.CancelTraining,index,producer.Id);
-        _status = "Training cancellation queued";
+        if (SelectedOwnSite() is { Works.Count: > 0 } site) _world!.Enqueue(PlayerTeam,[],OrderKind.CancelTraining,index,site.Id);
+        else if (SelectedProducer() is { Queue.Count: > 0 } producer) _world!.Enqueue(PlayerTeam,[],OrderKind.CancelTraining,index,producer.Id); else return;
+        _status = "Cancellation queued";
+    }
+
+    /// <summary>The original's Demolish asks first; the same key or the yes then pulls the building down.</summary>
+    private bool ChooseDemolish()
+    {
+        if (SelectedOwnSite() is not { Complete: true } site || !_world!.CanDemolish(PlayerTeam,site.Id)) return false;
+        if (_commands.AskDemolish(site.Id)) _world.Enqueue(PlayerTeam,[],OrderKind.Demolish,target: site.Id); return true;
     }
 
     private bool TrySetRallyPoint(Vector2 mouse)
@@ -142,10 +139,11 @@ public partial class Main
     {
         var producer = SelectedProducer();
         var site = SelectedOwnSite();
-        _commands.RefreshProduction(_world!,producer,site,UpgradePortrait(),site?.Research is { } research ? _techniquePortraits.GetValueOrDefault(research) : null);
+        _commands.RefreshProduction(_world!,producer,site,UpgradePortrait(),name => _techniquePortraits.GetValueOrDefault(name));
         _commands.RefreshResearch(_world!,site,name => _techniquePortraits.GetValueOrDefault(name));
+        _commands.RefreshCatapult(_world!,site); _commands.RefreshDemolish(_world!,site);
         if (_rallyBanner == null) return;
-        _rallyBanner.Visible = producer is { RallyCell: >= 0 };
+        _rallyBanner.Visible = producer is { RallyCell: >= 0 } && !MissionScene;
         if (!_rallyBanner.Visible) return;
         var (x,z) = _world!.Navigation.Center(producer!.RallyCell);
         _rallyBanner.Position = new(-x/1000f,_world.Navigation.NodeHeight(producer.RallyCell)/1000f,z/1000f);

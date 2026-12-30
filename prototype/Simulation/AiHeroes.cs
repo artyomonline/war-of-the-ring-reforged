@@ -55,7 +55,7 @@ public sealed partial class SimWorld
         // The first hero is bought ahead of the plan's savings, like the saving for it above.
         if (!AiHasHero(ai)) (reserveFood,reserveOre) = (0,0);
         return Enumerable.Range(0,producer.Units.Length)
-            .Where(i => Rules.Units.GetValueOrDefault(producer.Units[i])?.Hero == true
+            .Where(i => Rules.Units.GetValueOrDefault(producer.Units[i])?.Hero == true && ai.Barred?.Contains(producer.Units[i]) != true
                 && ProductionRules.TryGetValue(producer.Units[i],out var rules) && TrainingCost(ai.Team,rules) is var cost
                 // Build-136: the plan's reserve guards food and ore a hero would spend; one paid in Fate alone (the Nazgul King, Gimli)
                 // takes none of it, and waiting behind a building the bot could not afford left Evil bots without a hero for minutes.
@@ -173,7 +173,7 @@ public sealed partial class SimWorld
             if (join && DistanceSquared(hero.X,hero.Z,x,z) > (long)AiHeroOddsMm*AiHeroOddsMm) ours += AiPower(hero);
             return (long)ours*AiHeroCourage(ai) >= (long)theirs*100;
         }
-        if (hero.Target >= 0 && Units[hero.Target] is { Present: true } foe && foe.Team != ai.Team)
+        if (hero.Target >= 0 && Units[hero.Target] is { Present: true } foe && Enemies(foe.Team,ai.Team))
         {
             if (Holds(foe.X,foe.Z,false)) return true;
             var anchor = party.OrderBy(u => DistanceSquared(u.X,u.Z,hero.X,hero.Z)).ThenBy(u => u.Id).FirstOrDefault();
@@ -185,7 +185,7 @@ public sealed partial class SimWorld
         if (ai.HeroRetreats.TryGetValue(hero.Id,out int until) && until > Tick && hero.Order == OrderKind.Move && hero.Goal >= 0) return true;
         ai.HeroRetreats.Remove(hero.Id);
         int hunt = AiHeroHuntMm(ai);
-        var foes = NearUnits(hero.X,hero.Z,hunt).Where(e => e.Present && e.Team >= 0 && e.Team != ai.Team && CanSeeUnit(ai.Team,e)
+        var foes = NearUnits(hero.X,hero.Z,hunt).Where(e => e.Present && e.Team >= 0 && Enemies(e.Team,ai.Team) && CanSeeUnit(ai.Team,e)
                 && !ai.Unreachable.ContainsKey(e.Id) && (e.Definition.DpsMilli > 0 || IsAiWorker(e))
                 && SeparationSquared(hero,e) <= (long)hunt*hunt && !Rules.Pair(hero.Definition.Id,e.Definition.Id).Invincible
                 && Nav(hero).IsConnected(hero.Node,e.Node))
@@ -208,7 +208,7 @@ public sealed partial class SimWorld
             .OrderBy(a => a.Kind == AbilityKind.Heal ? 0 : 1).ThenBy(a => a.Slot).ToArray();
         int scan = Math.Max(AiEngageRadiusMm,abilities.Select(a => Math.Max(a.RangeMm,a.AreaRadiusMm)).DefaultIfEmpty(0).Max());
         var nearby = NearUnits(hero.X,hero.Z,scan).Where(u => u.Present && u.Team >= 0 && Nav(hero).IsConnected(hero.Node,u.Node)).OrderBy(u => u.Id).ToArray();
-        var enemies = nearby.Where(u => u.Team != ai.Team && CanSeeUnit(ai.Team,u)).ToArray();
+        var enemies = nearby.Where(u => Enemies(u.Team,ai.Team) && CanSeeUnit(ai.Team,u)).ToArray();
         var allies = nearby.Where(u => u.Team == ai.Team).ToArray();
         bool InRange(SimUnit unit,int range) => SeparationSquared(hero,unit) <= (long)range*range;
         void Cast(AbilityDefinition a,int target = -1,int cell = -1,int? x = null,int? z = null)

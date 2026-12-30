@@ -2,11 +2,15 @@ namespace Reforged.Simulation;
 
 public sealed record ConstructionDefinition(string Name,string DisplayName,ResourceKind? Kind,int FoodCost,int OreCost,
     int DurationTicks,int MaxHealth,int FoodRefundPpm,int OreRefundPpm,int ExtraWorkerPpm,int InitialHealthPpm,string[] Prerequisites,
-    int ArmorMilli = 0);
+    int ArmorMilli = 0,int FoodRefundBuiltPpm = 100_000,int OreRefundBuiltPpm = 100_000,int RepairPerSecond = 6);
 
 public sealed class ConstructionSite(int id,int obstacle,int radiusMm,string? building = null,int x = 0,int z = 0)
 {
     public int Id { get; } = id;
+    /// <summary>Mac fork: a mission script lets nothing hurt it.</summary>
+    public bool Invincible { get; internal set; }
+    /// <summary>What a script multiplies its strength by (BuildingApplyHitPointsOverride).</summary>
+    public double HealthScale { get; internal set; } = 1;
     /// <summary>The resource under a Mill or Foundry; -1 for a building placed on open ground.</summary>
     public int Resource => Building == null ? Id : -1;
     /// <summary>The building's current type; an upgrade (Citadel 1 to 2, Camp to War Camp) replaces it in place.</summary>
@@ -37,6 +41,8 @@ public sealed class ConstructionSite(int id,int obstacle,int radiusMm,string? bu
     /// <summary>The technique being researched here, or null, and its fixed-tick progress.</summary>
     public string? Research { get; internal set; }
     public int ResearchTicks { get; internal set; }
+    /// <summary>All it was told to do, the first being done now.</summary>
+    public List<SiteWork> Works { get; } = [];
     public int FirePpm { get; internal set; }
     public int FireSource { get; internal set; } = -1;
     public long FireDamageCarry { get; internal set; }
@@ -77,7 +83,7 @@ public sealed partial class SimWorld
         if (source.RemainingMilli <= 0) { reason = "Resource exhausted"; return false; }
         if (MissingPrerequisite(team,rules.Prerequisites) is { } missing) { reason = RequirementReason(missing); return false; }
         if (bank.FoodMilli < rules.FoodCost*1000L || bank.OreMilli < rules.OreCost*1000L) { reason = "Insufficient resources"; return false; }
-        foreach (var unit in ActiveUnits.Where(u => u.Present))
+        foreach (var unit in ActiveUnits.Where(u => u.Present && Enemies(team,u.Team)))
         {
             var nav = Nav(unit);
             if ((unit.Node < nav.GroundCount ? nav.ObstacleCoversGroundBody(site.Obstacle,unit.X,unit.Z) : nav.ObstacleCovers(site.Obstacle,unit.Node))
@@ -112,9 +118,9 @@ public sealed partial class SimWorld
             else ready.Add(unit);
         }
         if (ready.Count == 0) return;
-        // As with open ground, the order only checks the site could be claimed; a worker beside it claims and pays.
-        if (site.Team < 0 && (!CanStartConstruction(command.Team,site.Id,out string reason) && reason != UnitBlocksFoundation
-            || !ready.Any(u => EconomyRouteCandidates(u,SiteArea(site),n => ClaimSpot(u,site,n)).Any()))) return;
+        // As with open ground: claimed and paid for at once where the side sees it, else when a worker comes into view of it.
+        if (site.Team < 0 && !CanStartConstruction(command.Team,site.Id,out string reason) && reason != UnitBlocksFoundation) return;
+        if (site.Team < 0 && !ready.Any(u => EconomyRouteCandidates(u,SiteArea(site),n => ClaimSpot(u,site,n)).Any())) { FoundationFailures.Add((command.Team,ready[0].Id,NoWayToSite)); return; }
         foreach (var unit in ready)
         {
             Apply(command with { Units = [unit.Id],Kind = OrderKind.Stop,Queued = false },activating);
@@ -130,30 +136,36 @@ public sealed partial class SimWorld
         return !nav.ObstacleCovers(site.Obstacle,node) && !nav.ObstacleCoversGroundBody(site.Obstacle,x,z);
     }
 
-    /// <summary>A worker sent to raise a Mill or Foundry claims, and pays for, the site once it stands beside it.</summary>
+    /// <summary>A worker sent to raise a Mill or Foundry claims, and pays for, the site once his side sees it (Rings.exe 0x455727).</summary>
     private void ApproachClaim(SimUnit unit,ConstructionSite site)
     {
         unit.Target = -1; unit.AutoEngage = false;
-        if (unit.Goal >= 0 || unit.TransitNode >= 0 || unit.YieldFor >= 0) return;
         var area = SiteArea(site);
+        if (SpotInSight(unit.Team,(area.X,area.Z),site.RadiusMm) && CanStartConstruction(unit.Team,site.Id,out _)) { Claim(unit,site); RebaseGround(unit); unit.Goal = -1; unit.Path.Clear(); unit.Waypoint = 0; return; }
+        if (unit.Goal >= 0 || unit.TransitNode >= 0 || unit.YieldFor >= 0) return;
         if (!Reaches(area,unit.X,unit.Z) || Nav(unit).ObstacleCoversGroundBody(site.Obstacle,unit.X,unit.Z))
         {
             if (unit.GatherPlanTick >= 0 && Tick-unit.GatherPlanTick < TicksPerSecond) return;
             unit.GatherPlanTick = Tick;
             if (PlanEconomyRoute(unit,area,allowed: n => ClaimSpot(unit,site,n))) unit.PlacementWaitTick = -1;
-            else Persevere(unit,"The building site cannot be reached");
+            else Persevere(unit,NoWayToSite);
             return;
         }
         if (!CanStartConstruction(unit.Team,site.Id,out string reason))
         {
-            var (x,z) = SitePosition(site);
-            AwaitClearGround(unit,reason,x,z,area.RadiusMm,(other,px,pz) => Nav(other).ObstacleCoversGroundBody(site.Obstacle,px,pz));
+            AwaitClearGround(unit,reason);
             return;
         }
+        Claim(unit,site);
+    }
+
+    private void Claim(SimUnit unit,ConstructionSite site)
+    {
         var rules = ResourceRules(unit.Team,Resources[site.Resource].Kind) ?? SiteRules(site); var bank = Economies[unit.Team];
         bank.FoodMilli -= rules.FoodCost*1000L; bank.OreMilli -= rules.OreCost*1000L;
         site.Team = unit.Team; site.Health = Math.Max(1,(int)((long)SiteMaxHealth(site)*rules.InitialHealthPpm/1_000_000));
         Navigation.SetObstacle(site.Obstacle,true);
+        LeaveFoundation(unit,(other,px,pz) => Nav(other).ObstacleCoversGroundBody(site.Obstacle,px,pz));
         unit.PlacementWaitTick = -1;
     }
 
@@ -206,8 +218,12 @@ public sealed partial class SimWorld
         { unit.GatherPlanTick = Tick; PlanEconomyRoute(unit,area); }
     }
 
+    /// <summary>As many as a building has places for.</summary>
+    private const int MostWorkers = 16;
     private void UpdateConstruction()
     {
+        // A catapult hurt too much loses what loading it had done (Rings.exe 0x52adaf).
+        if (Mission != null) foreach (var arm in ConstructionSites.Values) if (arm.Building == CatapultName && arm.Complete && arm.Health*100L <= SiteMaxHealth(arm)*66L && MissionReload.GetValueOrDefault(arm.Id) <= Tick+CatapultRestTicks) MissionReload[arm.Id] = Tick+CatapultRestTicks;
         foreach (var site in ConstructionSites.Values.Where(s => s.Team >= 0 && !s.Complete))
         {
             var rules = SiteRules(site);
@@ -216,15 +232,17 @@ public sealed partial class SimWorld
             bool instant = InstantBuildTeams.Contains(site.Team) && builders.Length > 0;
             if (working.Length == 0 && !instant) continue;
             long duration = rules.DurationTicks*1_000_000L;
-            long before = site.ProgressMicroTicks;
-            site.ProgressMicroTicks = instant ? duration : Math.Min(duration,site.ProgressMicroTicks+1_000_000L+(working.Length-1L)*rules.ExtraWorkerPpm);
+            // Rings.exe 0x51b6a4: raising a building is raising its health, and it stands finished the moment that is full (0x51b765), so harm done meanwhile
+            // has to be made good first. Every worker after the first takes a tenth off the time that is left of it.
+            long left = 1_000_000; for (int i = 1; i < Math.Min(working.Length,MostWorkers); i++) left -= left*rules.ExtraWorkerPpm/1_000_000;
+            long rate = (long)(1_000_000_000_000L/Math.Max(1,left)*BuildHaste);
             int max = SiteMaxHealth(site); long initial = Math.Max(1,(long)max*rules.InitialHealthPpm/1_000_000);
-            // Add only the health earned by this work. Damage already taken remains missing,
-            // including on the final tick; subtracting the two totals preserves fractional work.
-            int gained = (int)((max-initial)*site.ProgressMicroTicks/duration-(max-initial)*before/duration);
-            site.Health = Math.Min(max,site.Health+gained);
-            if (site.ProgressMicroTicks < duration) continue;
-            site.Complete = true;
+            site.ProgressMicroTicks += rate; site.RepairMicroTicks += (max-initial)*rate/rules.DurationTicks;
+            int gained = (int)(site.RepairMicroTicks/1_000_000); site.RepairMicroTicks -= gained*1_000_000L;
+            site.Health = instant ? max : Math.Min(max,site.Health+gained);
+            if (site.Health < max) continue;
+            site.ProgressMicroTicks = duration; site.RepairMicroTicks = 0;
+            site.Complete = true; RecordBuilt(site); if (site.Building == CatapultName) MissionReload[site.Id] = Tick+CatapultRestTicks;
             if (site.Building != null) CompleteBuilding(site,(working.FirstOrDefault() ?? builders[0]).Node);
             foreach (var unit in builders)
             {
@@ -235,6 +253,6 @@ public sealed partial class SimWorld
     }
 
     private string ConstructionDigest() => ":construction-rules:"+string.Join(';',ConstructionRules.OrderBy(p => p.Key).Select(p => p.Value+":"+string.Join(',',p.Value.Prerequisites)))
-        + ":sites:"+string.Join(';',ConstructionSites.Values.Select(s => $"{s.Id},{s.Building},{s.X},{s.Z},{s.Obstacle},{s.RadiusMm},{s.Team},{s.ProgressMicroTicks},{s.Health},{s.Complete},{s.Upgrading},{s.UpgradeTicks},{s.Research},{s.ResearchTicks}"))
+        + ":sites:"+string.Join(';',ConstructionSites.Values.Select(s => $"{s.Id},{s.Building},{s.X},{s.Z},{s.Obstacle},{s.RadiusMm},{s.Team},{s.ProgressMicroTicks},{s.Health},{s.Complete},{s.Upgrading},{s.UpgradeTicks},{s.Research},{s.ResearchTicks},{string.Join('/',s.Works)}"))
         + ":start-buildings:"+string.Join(';',StartBuildings.OrderBy(p => p.Key).Select(p => p.Key+":"+string.Join(',',p.Value.Order(StringComparer.Ordinal))));
 }

@@ -3,7 +3,7 @@ namespace Reforged.Simulation;
 public sealed partial class SimWorld
 {
     private IEnumerable<SimUnit> FlankOpponents(SimUnit unit,SimUnit target)
-        => NearUnits(target.X,target.Z,8000).Where(e=>e.Id!=target.Id && e.Team!=unit.Team && e.Present
+        => NearUnits(target.X,target.Z,8000).Where(e=>e.Id!=target.Id && Enemies(e.Team,unit.Team) && e.Present
             && !IsAiWorker(e) && e.Definition.DpsMilli>0 && MayAcquire(unit,e,flank:true)
             && DistanceSquared(target.X,target.Z,e.X,e.Z)<=8000L*8000
             && Nav(unit).IsConnected(PlanningNode(unit),e.Node))
@@ -33,7 +33,7 @@ public sealed partial class SimWorld
 
     private IEnumerable<SimUnit> Opponents(SimUnit unit,int exclude = -1,bool requireSpace = false)
     {
-        int shareRadius=IdleGuardEnabled(unit) ? IdleAwarenessMm : 6000;
+        int shareRadius=IdleGuardEnabled(unit) ? Awareness(unit) : 6000;
         var shared=NearUnits(unit.X,unit.Z,shareRadius).Where(u => u.Id != unit.Id && u.Team==unit.Team && u.Present && u.Target >= 0
             && SeparationSquared(unit,u)<=(long)shareRadius*shareRadius).Select(u=>u.Target).ToHashSet();
         // Nearby enemies and the targets allies share; the order below is total, so the pool's order is irrelevant.
@@ -41,7 +41,7 @@ public sealed partial class SimWorld
         var pool=NearUnits(unit.X,unit.Z,(int)radius).ToList();
         int from=PlanningNode(unit);
         pool.AddRange(shared.Where(id => pool.All(u => u.Id != id)).Select(id => Units[id]));
-        return pool.Where(u => u.Id != exclude && u.Team != unit.Team && u.Present
+        return pool.Where(u => u.Id != exclude && Enemies(u.Team,unit.Team) && u.Present
                 && (SeparationSquared(unit,u) <= radius*radius || shared.Contains(u.Id)) && MayAcquire(unit,u)
                 && ((unit.Definition.IsRanged && AttackReach(unit,unit.Node,unit.X,unit.Y,unit.Z,u)) || Nav(unit).IsConnected(from,u.Node))
                 && (!HoldsPosition(unit) || AttackReach(unit,unit.Node,unit.X,unit.Y,unit.Z,u)))
@@ -59,7 +59,7 @@ public sealed partial class SimWorld
     /// which is what the sorted sequence put first.</summary>
     private SimUnit? FirstOpponent(SimUnit unit)
     {
-        int shareRadius=IdleGuardEnabled(unit) ? IdleAwarenessMm : 6000;
+        int shareRadius=IdleGuardEnabled(unit) ? Awareness(unit) : 6000;
         var shared=_opponentShared; shared.Clear();
         foreach (var u in Grid.Near(unit.X,unit.Z,shareRadius,_opponentScan))
             if (u.Id != unit.Id && u.Team==unit.Team && u.Present && u.Target >= 0 && SeparationSquared(unit,u)<=(long)shareRadius*shareRadius) shared.Add(u.Target);
@@ -75,7 +75,7 @@ public sealed partial class SimWorld
         SimUnit? best=null; bool bestFull=false; long bestScore=0;
         foreach (var u in pool)
         {
-            if (!(u.Team != unit.Team && u.Present
+            if (!(Enemies(u.Team,unit.Team) && u.Present
                 && (SeparationSquared(unit,u) <= radius*radius || shared.Contains(u.Id)) && MayAcquire(unit,u)
                 && ((unit.Definition.IsRanged && AttackReach(unit,unit.Node,unit.X,unit.Y,unit.Z,u)) || Nav(unit).IsConnected(from,u.Node))
                 && (!HoldsPosition(unit) || AttackReach(unit,unit.Node,unit.X,unit.Y,unit.Z,u)))) continue;
@@ -104,11 +104,11 @@ public sealed partial class SimWorld
     }
 
     private SimUnit? ChooseOpponent(SimUnit unit) => unit.Definition.BodyRadiusMm > 350 || unit.Definition.IsRanged ? FirstOpponent(unit)
-        : NearestUnit(unit,NearUnits(unit.X,unit.Z,10_000),u => u.Team != unit.Team && u.Present && SeparationSquared(unit,u)<=10_000L*10_000
+        : NearestUnit(unit,NearUnits(unit.X,unit.Z,10_000),u => Enemies(u.Team,unit.Team) && u.Present && SeparationSquared(unit,u)<=10_000L*10_000
             && Nav(unit).IsConnected(PlanningNode(unit),u.Node) && MayAcquire(unit,u)
             && (!HoldsPosition(unit) || AttackReach(unit,unit.Node,unit.X,unit.Y,unit.Z,u)));
 
-    private SimUnit? ImmediateOpponent(SimUnit unit) => NearestUnit(unit,NearUnits(unit.X,unit.Z,ReachBound(unit)),u => u.Team != unit.Team && u.Present
+    private SimUnit? ImmediateOpponent(SimUnit unit) => NearestUnit(unit,NearUnits(unit.X,unit.Z,ReachBound(unit)),u => Enemies(u.Team,unit.Team) && u.Present
         && AttackReach(unit,unit.Node,unit.X,unit.Y,unit.Z,u) && MayAcquire(unit,u) && AttackerSlotForCandidate(unit,u));
 
     // A candidate is not yet assigned; count only fighters already in reach.
@@ -120,7 +120,7 @@ public sealed partial class SimWorld
     {
         if (!unit.Definition.HasMelee || unit.Order is OrderKind.Move or OrderKind.ForceAttack) return;
         if (unit.Target >= 0 && Units[unit.Target].Present && !UsesMissile(unit,Units[unit.Target])) return;
-        var threat = NearestUnit(unit,NearUnits(unit.X,unit.Z,Math.Max(ReachBound(unit),AnyReachBound)),u => u.Team != unit.Team && u.Present
+        var threat = NearestUnit(unit,NearUnits(unit.X,unit.Z,Math.Max(ReachBound(unit),AnyReachBound)),u => Enemies(u.Team,unit.Team) && u.Present
             && !UsesMissile(unit,u) && MayAcquire(unit,u));
         if (threat == null) return;
         ReleaseCombat(unit); unit.Target = threat.Id; unit.AttackMoveReturning = false;
@@ -147,7 +147,7 @@ public sealed partial class SimWorld
     {
         if (unit.Definition.BodyRadiusMm <= 350 || unit.Target < 0 || unit.StrikeActive || HoldsPosition(unit) || unit.Order == OrderKind.ForceAttack) return;
         var target=Units[unit.Target];
-        if (unit.Definition.HasMelee && !UsesMissile(unit,target)) return;
+        if (unit.Definition.HasMelee && !UsesMissile(unit,target) && !(KeepsFighting(unit) && unit.CombatWaiting)) return;
         if(unit.CombatFlankTarget==target.Id && Tick<=unit.CombatFlankUntil && unit.Goal>=0 && unit.BlockedTicks<TicksPerSecond) return;
         if (AttackReach(unit,unit.Node,unit.X,unit.Y,unit.Z,target) && RoomToFight(unit) && AttackerSlot(unit,target)) return;
         if (!unit.CombatWaiting && unit.BlockedTicks < 3 && unit.AvoidanceTicks < 12 && AssignedAttackers(unit,target,true) < ApproachCapacity(unit,target)) return;

@@ -22,14 +22,14 @@ public sealed partial class SimUnit
     public int KnockbackLiftMm { get; internal set; }
     /// <summary>Build-129: after the flight a knocked-back unit lies until its Knocked Back clip ends, then gets up.</summary>
     public int KnockbackRecoverUntil { get; internal set; } = -1;
-    public bool NatureLocked(int tick) => Dazed?.Until > tick || TreeformExitUntil > tick || KnockbackRecoverUntil > tick;
+    public bool NatureLocked(int tick) => Snare != Snare.None || Dazed?.Until > tick || TreeformExitUntil > tick || KnockbackRecoverUntil > tick;
 }
 
 public sealed partial class SimWorld
 {
     /// <summary>Record manual targeting so replays also suspend automatic healing while the player aims.</summary>
     public void EnqueueHerbsTargeting(int team,int unit,bool targeting)
-        => Commands.Add(new(Tick,_sequence++,team,[unit],targeting ? 1 : 0,Kind:OrderKind.SetHerbsTargeting));
+        => Submit(new(Tick,_sequence,team,[unit],targeting ? 1 : 0,Kind:OrderKind.SetHerbsTargeting));
 
     private void SetHerbsTargeting(SimCommand command)
     {
@@ -71,7 +71,7 @@ public sealed partial class SimWorld
             unit.TreeformStart = Tick; unit.TreeformUntil = Tick+ability.DurationTicks;
             unit.TreeformExitUntil = unit.TreeformUntil+ability.ExitTicks; unit.TreeformAbility = ability;
             AbilityEvents.Add(new(Tick,AbilityEventKind.Treeform,unit.Id,unit.Id,ability.Slot));
-            foreach (var enemy in NearUnits(unit.X,unit.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != unit.Team
+            foreach (var enemy in NearUnits(unit.X,unit.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,unit.Team)
                 && SeparationSquared(unit,u) <= (long)ability.AreaRadiusMm*ability.AreaRadiusMm).OrderBy(u => u.Id).ToArray())
             {
                 if ((enemy.Immunities & StatusProtection.Stun) != 0) continue;
@@ -116,7 +116,7 @@ public sealed partial class SimWorld
 
     private void ApplySavageBlow(SimUnit source,AbilityDefinition ability)
     {
-        foreach (var target in NearUnits(source.X,source.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != source.Team
+        foreach (var target in NearUnits(source.X,source.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,source.Team)
             && SeparationSquared(source,u) <= (long)ability.AreaRadiusMm*ability.AreaRadiusMm
             && VerticalOverlap(source.Y,source.Definition.BodyHeightMm,u.Y,u.Definition.BodyHeightMm)
             && Math.Abs(UnitFacing.Delta(source.Facing,UnitFacing.FromDirection(u.X-source.X,u.Z-source.Z))) <= ability.ArcDegrees*500)
@@ -150,6 +150,7 @@ public sealed partial class SimWorld
     private bool UpdateNatureControl(SimUnit unit)
     {
         if (unit.Dazed?.Until <= Tick) unit.Dazed = null;
+        if (unit.Snare != Snare.None) return true;
         if (unit.KnockbackUntil > Tick)
         {
             int x = unit.X+unit.KnockbackXPerTick,z = unit.Z+unit.KnockbackZPerTick;

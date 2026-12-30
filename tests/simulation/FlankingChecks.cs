@@ -56,11 +56,11 @@ static class FlankingChecks
     {
         foreach(var a in world.Units.Where(u=>u.Present)) foreach(var b in world.Units.Where(u=>u.Present && u.Id>a.Id))
         {
-            if(SimWorld.BodiesOverlap(a,b)) throw new Exception("flanking bodies overlap");
+            if(world.BodiesOverlap(a,b)) throw new Exception("flanking bodies overlap");
             foreach(double f in new[] {.25,.5,.75})
             {
                 var p=MovementPlayback.Sample(a.Movement,f); var q=MovementPlayback.Sample(b.Movement,f);
-                if((p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)<Math.Pow(SimWorld.BodySeparation(a,b),2)-4)
+                if((p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)<Math.Pow(world.BodySeparation(a,b),2)-4)
                     throw new Exception("flanking bodies cross during playback");
             }
         }

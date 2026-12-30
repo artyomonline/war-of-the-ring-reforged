@@ -40,8 +40,8 @@ public partial class Main
         world.AggressiveIdleTeams.Clear();
         // On the Sandbox map one person commands both sides (build-56): no bots, and no idle units give chase.
         if (_sandboxMap) return;
-        world.AggressiveIdleTeams.UnionWith(world.Contenders.Where(t => t != PlayerTeam));
-        if (_noAi || PassiveEnemyFixture && !_observing) return;
+        if (_campaign == null) world.AggressiveIdleTeams.UnionWith(world.Contenders.Where(t => !PersonPlays(t)));
+        if (_campaign == null && (_noAi || PassiveEnemyFixture && !_observing)) return;
         string fallback = ai.GetProperty("default_personality").GetString()!;
         var botOptions=ai.GetProperty("personalities").EnumerateArray()
             .Select(p=>new AiBotOption(p.GetProperty("id").GetString()!,p.GetProperty("difficulty").GetInt32())).ToArray();
@@ -57,7 +57,20 @@ public partial class Main
                 chosen.GetProperty("scouting").GetInt32(),chosen.GetProperty("harassment").GetInt32(),
                 chosen.GetProperty("uses_special_abilities").GetBoolean(),chosen.GetProperty("uses_heroes").GetBoolean());
         }
-        foreach (int team in world.Contenders.Where(t => t != PlayerTeam))
+        _botOf = team => new(team,Personality(fallback));
+        // A mission's script sets its opponent's manner itself (AIProfileSet...); the campaign's difficulty shifts how well it plays by a step.
+        if (_campaign != null) world.MissionOpponent = (team,wanted) =>
+        {
+            var usual = Personality(fallback); int Of(string key,int otherwise) => wanted?.GetValueOrDefault(key,otherwise) ?? otherwise;
+            int aggression = Math.Clamp(Of("AggressivenessAlpha",usual.Aggressiveness),0,100),rest = 100-Math.Max(10,aggression*8/10);
+            var ai = new AiPlayer(team,usual with { Difficulty = Math.Clamp(Of("Difficulty",usual.Difficulty)+(world.MissionDifficulty >= 3 ? 2 : world.MissionDifficulty-1),0,2),Aggressiveness = aggression,Tactics = Of("TacticsAlpha",usual.Tactics),
+                Scouting = Of("ScoutingAlpha",usual.Scouting),Harassment = Of("HarassmentAlpha",usual.Harassment),UsesSpecialAbilities = Of("UsesBattleGear",usual.UsesSpecialAbilities ? 1 : 0) != 0,UsesHeroes = Of("UsesHeroes",usual.UsesHeroes ? 1 : 0) != 0 },
+                wanted?.ContainsKey("AggressivenessAlpha") == true ? new AiStyle(100-rest,rest/2,rest-rest/2) : null);
+            if (Of("Expansion",1) == 0) ai.Profile = ai.Profile with { MaxCitadels = 1 };
+            return ai;
+        };
+        if (_campaign != null && !Godot.OS.GetCmdlineUserArgs().Any(a => a is "--mission-bot" or "--mission-marshal")) return; // the mission's script commands them
+        foreach (int team in _campaign != null ? [PlayerTeam] : world.Contenders.Where(t => !PersonPlays(t)))
         {
             string wanted = _bots.ElementAtOrDefault(team) is { Length: > 0 } bot ? bot : _aiPersonality == "" ? fallback : _aiPersonality;
             var choice = AiBotOptions.Resolve(AiRoster.Parse(wanted),botOptions,_matchSeed,team);

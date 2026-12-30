@@ -8,8 +8,9 @@ public partial class Main
     private void ChoosePlacePower()
     {
         if (_world == null || _observing || _selectedStructure is not int id) return;
+        if (_pendingPlacePower == id && _orders.Pending == OrderKind.UsePlacePower) { CancelTargeting(); return; }
         if (!_world.CanUsePlacePower(PlayerTeam,id,out string reason)) { Notify(reason); return; }
-        CancelTargeting(); OpenBuildMenu(false);
+        CancelTargeting();
         _pendingPlacePower = id; _orders.Begin(OrderKind.UsePlacePower);
         _dragging = false; _hud.SelectionBox = null;
         _status = PlaceAt(id)!.Name+": choose a point on the battlefield";
@@ -37,7 +38,7 @@ public partial class Main
         if (!overInterface && GlobalGroundAt(_pointerPosition) is {} ground)
         {
             valid = _world.ValidPlacePowerTarget(PlayerTeam,_pendingPlacePower,ground.Node,(int)(ground.Position.X*1000),(int)(ground.Position.Z*1000));
-            ShowAbilityArea(ground.Position,power.RadiusMm,valid);
+            ShowAbilityArea(ground.Position,power.RadiusMm,valid,power.Kind.Contains("Willow",StringComparison.OrdinalIgnoreCase) ? 112 : 111);
         }
         _commands.UpdateCursor(OrderKind.UsePlacePower,valid,overInterface,power.Cursor);
     }

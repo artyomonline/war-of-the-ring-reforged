@@ -29,8 +29,13 @@ public sealed partial class AiPlayer(int team,AiPersonality personality,AiStyle?
 {
     public int Team { get; } = team;
     public AiPersonality Personality { get; } = personality;
+    /// <summary>The bot builds, gathers and trains; its army is led by someone else (a test's marshal).</summary>
+    public bool EconomyOnly { get; set; }
     public AiTrait[] Traits { get; } = AiRoster.Validate(traits ?? []);
     /// <summary>Every number the decisions read; settable so tests can adjust one.</summary>
+    /// <summary>A mission's script holds its attacks back (EnableAIFighting off), or keeps it from training some units.</summary>
+    public bool AttacksHeld { get; set; }
+    public HashSet<string>? Barred { get; set; }
     public AiProfile Profile { get; set; } = AiProfile.For(personality,style ?? AiRoster.Entry(personality.Id).Style,traits);
     /// <summary>Thinks so far; every Profile.Skill.StrategicEvery-th one also builds, trains and researches.</summary>
     public int Thinks { get; internal set; }
@@ -179,6 +184,7 @@ public sealed partial class SimWorld
     /// wounded soldier pulled out) apply at once.</summary>
     private void AiOrder(AiPlayer ai,IEnumerable<int> units,OrderKind kind,int cell = -1,int target = -1,bool urgent = false)
     {
+        if (ai.EconomyOnly) units = units.Where(id => id >= 0 && id < Units.Count && IsAiWorker(Units[id]) || Producers.ContainsKey(id));
         var ids = units.Distinct().Order().Where(id => urgent || !AiAlreadyOrdered(ai,id,kind,cell,target)).ToArray();
         if (ids.Length > 0) Dispatch(new(Tick,_sequence++,ai.Team,ids,cell,target,kind,Patient: !urgent));
     }
@@ -332,7 +338,7 @@ public sealed partial class SimWorld
             if (post == null || post.Units.Count == 0) continue;
             var guards = post.Units.Select(id => Units[id]).ToArray();
             AiOrder(ai,guards.Where(u => ai.Unreachable.ContainsKey(u.Target) || u.Order == OrderKind.Attack && ai.Unreachable.ContainsKey(u.OrderTarget)).Select(u => u.Id),OrderKind.Stop);
-            var raiders = ActiveUnits.Where(u => u.Present && u.Team != ai.Team && CanSeeUnit(ai.Team,u) && !ai.Unreachable.ContainsKey(u.Id)
+            var raiders = ActiveUnits.Where(u => u.Present && Enemies(u.Team,ai.Team) && CanSeeUnit(ai.Team,u) && !ai.Unreachable.ContainsKey(u.Id)
                     && DistanceSquared(u.X,u.Z,site.X,site.Z) <= (long)AiDefenseRadiusMm*AiDefenseRadiusMm)
                 .OrderBy(u => IsAiWorker(u) ? 1 : 0).ThenBy(u => DistanceSquared(u.X,u.Z,site.X,site.Z)).ThenBy(u => u.Id).ToArray();
             var intruder = AiStalled(ai,post.Seen,raiders);
@@ -389,7 +395,7 @@ public sealed partial class SimWorld
             && buildings.All(b => DistanceSquared(b.X,b.Z,enemy.X,enemy.Z) > leash*leash);
         AiOrder(ai,home.Where(u => ai.Unreachable.ContainsKey(u.Target) || Gone(u,u.Target)
             || u.Order == OrderKind.Attack && (ai.Unreachable.ContainsKey(u.OrderTarget) || Gone(u,u.OrderTarget))).Select(u => u.Id),OrderKind.Stop);
-        var intruders = ActiveUnits.Where(u => u.Present && u.Team != ai.Team && CanSeeUnit(ai.Team,u) && !ai.Unreachable.ContainsKey(u.Id)
+        var intruders = ActiveUnits.Where(u => u.Present && Enemies(u.Team,ai.Team) && CanSeeUnit(ai.Team,u) && !ai.Unreachable.ContainsKey(u.Id)
                 && (AiAttacksAssets(ai,u,buildings) || buildings.Any(b => DistanceSquared(b.X,b.Z,u.X,u.Z) <= (long)AiDefenseRadiusMm*AiDefenseRadiusMm)))
             .OrderBy(u => AiAttacksAssets(ai,u,buildings) ? 0 : 1).ThenBy(u => IsAiWorker(u) ? 1 : 0)
             .ThenBy(u => buildings.Min(b => DistanceSquared(b.X,b.Z,u.X,u.Z))).ThenBy(u => u.Id).ToArray();
@@ -476,6 +482,9 @@ public sealed partial class SimWorld
     /// soldier its buildings offer (any unit before build-163), nor for a new Citadel while workers remain without one.</summary>
     private bool AiSurrenders(AiPlayer ai)
     {
+        // Mac fork: in a campaign only the script says when a side is beaten. It hands a side its stores after the first second, so a
+        // side it runs gave up at once and tore its whole camp down before the player ever saw it.
+        if (Mission != null) return false;
         // Build-163: a last stand that makes no headway is lost.
         if (AiLastStandSpent(ai)) return true;
         var living = ActiveUnits.Where(u => u.Team == ai.Team && u.Health > 0).ToArray();
@@ -497,7 +506,7 @@ public sealed partial class SimWorld
     }
 
     /// <summary>Within the defence radius of a standing enemy building the bot knows of, where its soldiers and towers pick off workers.</summary>
-    private bool AiUnsafe(AiPlayer ai,int x,int z) => ConstructionSites.Values.Any(s => s.Team >= 0 && s.Team != ai.Team && s.Health > 0
+    private bool AiUnsafe(AiPlayer ai,int x,int z) => ConstructionSites.Values.Any(s => s.Team >= 0 && Enemies(s.Team,ai.Team) && s.Health > 0
         && KnowsSite(ai.Team,s) && SitePosition(s) is var (sx,sz) && DistanceSquared(sx,sz,x,z) <= (long)AiDefenseRadiusMm*AiDefenseRadiusMm);
 
     /// <summary>The first expansion: 15:00 at Expansion 0, 5:00 at 100.</summary>
@@ -906,9 +915,9 @@ public sealed partial class SimWorld
     private bool AiPullOutRoll(AiPlayer ai,int unit) => (int)(((long)unit*73856093+(long)Tick*19349663+(long)ai.Team*83492791)%100) < AiPullOutChance;
 
     /// <summary>An enemy unit is swinging at it or a tower is shooting it.</summary>
-    private bool AiUnderAttack(SimUnit unit) => NearUnits(unit.X,unit.Z,AnyReachBound).Any(e => e.Team != unit.Team && e.Present && e.Target == unit.Id
+    private bool AiUnderAttack(SimUnit unit) => NearUnits(unit.X,unit.Z,AnyReachBound).Any(e => Enemies(e.Team,unit.Team) && e.Present && e.Target == unit.Id
             && (e.Attacking || e.StrikeActive))
-        || ConstructionSites.Values.Any(s => s.Team != unit.Team && s.DefenseTarget == unit.Id);
+        || ConstructionSites.Values.Any(s => Enemies(s.Team,unit.Team) && s.DefenseTarget == unit.Id);
 
     /// <summary>Whether the unit can stand somewhere within striking reach of the site, on ground connected to its own.</summary>
     private bool AiReaches(SimUnit unit,ConstructionSite site)
@@ -970,7 +979,7 @@ public sealed partial class SimWorld
             {
                 // The style's patience (build-49): no assault before (100 - Aggression) x 6 s; a Defender (build-51) waits
                 // for 20:00 unless its towers and army are ready sooner.
-                if (Tick < ai.Profile.AssaultFromTicks && !AiEarlyAssault(ai)) return;
+                if (ai.AttacksHeld || Tick < ai.Profile.AssaultFromTicks && !AiEarlyAssault(ai)) return;
                 // A spent bot (no soldier trained or sent for 3 minutes, none affordable now) throws in whatever it has left.
                 bool spent = ready.Length > 0 && Tick-ai.LastArmyTick >= AiStagnationTicks && !AiAffordsSoldier(ai);
                 // Under fog a bot that has found no enemy building still sets out, to search (build-150), unless the army it has

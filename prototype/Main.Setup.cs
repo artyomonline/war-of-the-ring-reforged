@@ -28,6 +28,7 @@ public partial class Main
         _closedTeams.Clear(); _closedTeams.UnionWith(setup.Closed);
         _sandboxInstantBuild = setup.SandboxInstantBuild; _sandboxTrainingDummies = setup.SandboxTrainingDummies;
         _fogOfWar = setup.FogOfWar;
+        _people = setup.People ?? []; _alliances = setup.Teams ?? []; _colorChoice = setup.Colors ?? []; _names = setup.Names ?? [];
     }
 
     private void ShowSetupScreen(SetupScreen.SetupKind kind)
@@ -60,6 +61,7 @@ public partial class Main
     /// <summary>Back to the setup screen the match started from; the screen starts from that match's choices.</summary>
     private void ReturnToSetup()
     {
+        if (_campaign != null) { ReturnToMainMenu(); return; }
         _nextScreen = _chosenKind == SetupScreen.SetupKind.Sandbox ? FrontEndScreen.SandboxSetup : FrontEndScreen.SkirmishSetup;
         _chosenSetup = null;
         _ = ReloadWithAudio();

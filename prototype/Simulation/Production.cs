@@ -21,6 +21,8 @@ public sealed class ProductionBuilding(int id,int team,int x,int z,int exitAncho
     public string[] Units { get; internal set; } = units;
     public List<QueuedUnit> Queue { get; } = [];
     public int ProgressTicks { get; internal set; }
+    /// <summary>The unit at the head has begun its training and holds its population.</summary>
+    public bool Started { get; internal set; }
     public int RallyCell { get; internal set; } = -1;
     /// <summary>A resource the rally point is set on: new workers gather there, everyone else walks to it.</summary>
     public int RallyResource { get; internal set; } = -1;
@@ -29,8 +31,8 @@ public sealed class ProductionBuilding(int id,int team,int x,int z,int exitAncho
 /// <summary>Training queues: payment and population reservation on request, fixed-tick progress, spawning outside the producer.</summary>
 public sealed partial class SimWorld
 {
-    // ponytail: the original queue length is unverified; five matches the selection-panel slots used here.
-    public const int ProductionQueueLimit = 5;
+    /// <summary>The original's own (Rings.exe 0x524bde refuses at seven), shared with techniques and the upgrade.</summary>
+    public const int ProductionQueueLimit = 7;
     /// <summary>Regions with fewer nodes are pockets walled in by buildings or cliffs: a unit there can never leave.</summary>
     public const int OpenRegionCells = 200;
     public Dictionary<string,ProductionDefinition> ProductionRules { get; } = [];
@@ -60,18 +62,19 @@ public sealed partial class SimWorld
         + ConstructionSites.Values.Where(s => s.Team == team && s.Complete && !s.Prebuilt)
             .Sum(s => PopulationProvided.GetValueOrDefault(SiteRules(s).Name)));
 
-    /// <summary>Living units plus queued training: the original reserves population when a unit is queued.</summary>
+    /// <summary>Living units plus those whose training has begun (Rings.exe 0x524cd7).</summary>
     public int PopulationUsed(int team) => ActiveUnits.Where(u => u.Team == team && u.Health > 0)
             .Sum(u => ProductionRules.GetValueOrDefault(u.PopulationUnit)?.Population ?? 0)
-        + Producers.Values.Where(p => p.Team == team).Sum(p => p.Queue.Sum(q => ProductionRules[q.Unit].Population));
+        + Producers.Values.Where(p => p.Team == team).Sum(p => p.Started && p.Queue.Count > 0 ? ProductionRules[p.Queue[0].Unit].Population : 0);
 
     public bool CanTrain(int team,int building,int slot,out string reason)
     {
         reason = "Unknown producer";
         if (!Producers.TryGetValue(building,out var producer) || producer.Team != team || slot < 0 || slot >= producer.Units.Length
             || !ProductionRules.TryGetValue(producer.Units[slot],out var rules) || !Economies.TryGetValue(team,out var bank)) return false;
+        if (Mission?.Closes(team,rules.Unit) == true) { reason = "Not available in this mission"; return false; }
         if (MissingPrerequisite(team,rules.Prerequisites ?? []) is { } missing) { reason = RequirementReason(missing); return false; }
-        if (producer.Queue.Count >= ProductionQueueLimit) { reason = "Training queue full"; return false; }
+        if (!QueueHasRoom(ConstructionSites.GetValueOrDefault(building),producer)) { reason = QueueFull; return false; }
         if (AtUnitLimit(team,rules.Unit)) { reason = $"You may have only {PopulationByUnit[rules.Unit].Max} {rules.DisplayName}s"; return false; }
         if (Rules.Units.GetValueOrDefault(rules.Unit)?.Hero == true && HeroLostToLegacy(team,rules.Unit)) { reason = "Heroic Legacy prevents this hero from returning"; return false; }
         if (rules.Unique && (ActiveUnits.Any(u => u.Team == team && u.Health > 0 && u.Definition.Name == rules.Unit)
@@ -84,7 +87,8 @@ public sealed partial class SimWorld
         if (bank.Fate < cost.FateCost) { reason = $"Requires {cost.FateCost} Fate"; return false; }
         // Build-163: a unit taking no population (a hero, the Slavemaster who supplies it) is never held back by the limit. An Evil
         // side whose last Slavemaster fell stood above a capacity of 0 and could never train the one unit that restores it.
-        if (rules.Population > 0 && PopulationUsed(team)+rules.Population > PopulationCapacity(team)) { reason = "Population limit reached"; return false; }
+        // More may be ordered than there is room for: a unit waits at the head of the line until there is (0x4968bf).
+        if (rules.Population > 0 && (PopulationUsed(team) >= PopulationCapacity(team) || PopulationUsed(team)+rules.Population > MaxPopulation)) { reason = "Population limit reached"; return false; }
         reason = "Ready to train"; return true;
     }
 
@@ -93,12 +97,13 @@ public sealed partial class SimWorld
         if (!CanTrain(command.Team,command.Target,command.Cell,out _)) return;
         var producer = Producers[command.Target]; var rules = ProductionRules[producer.Units[command.Cell]]; var bank = Economies[command.Team];
         var cost = TrainingCost(command.Team,rules);
-        bank.FoodMilli -= cost.FoodCost*1000L; bank.OreMilli -= cost.OreCost*1000L; bank.Fate -= cost.FateCost;
-        producer.Queue.Add(new(rules.Unit,command.Sequence,cost.FoodCost,cost.OreCost,cost.FateCost));
+        Pay(bank,cost.FoodCost,cost.OreCost,cost.FateCost); producer.Queue.Add(new(rules.Unit,command.Sequence,cost.FoodCost,cost.OreCost,cost.FateCost));
+        if (ConstructionSites.TryGetValue(producer.Id,out var site)) AddWork(site,new(WorkKind.Unit,rules.Unit,command.Sequence,cost.FoodCost,cost.OreCost,cost.FateCost));
     }
 
     private void CancelTraining(SimCommand command)
     {
+        if (ConstructionSites.TryGetValue(command.Target,out var site)) { if (site.Team == command.Team) CancelWork(site,command.Cell); return; }
         if (!Producers.TryGetValue(command.Target,out var producer) || producer.Team != command.Team) return;
         int index = command.Cell < 0 ? producer.Queue.Count-1 : command.Cell;
         if (index < 0 || index >= producer.Queue.Count) return;
@@ -108,11 +113,13 @@ public sealed partial class SimWorld
         bank.OreMilli = Math.Min(bank.OreCapacityMilli,bank.OreMilli+(queued.OrePaid < 0 ? rules.OreCost : queued.OrePaid)*1000L);
         AddFate(bank,queued.FatePaid < 0 ? rules.FateCost : queued.FatePaid);
         producer.Queue.RemoveAt(index);
-        if (index == 0) producer.ProgressTicks = 0;
+        if (index == 0) { producer.ProgressTicks = 0; producer.Started = false; }
     }
 
     private void SetRallyPoint(SimCommand command)
     {
+        if (command.Kind == OrderKind.SetRallyPoint && MissionCatapultReady(command.Target,command.Team,out _) && command.Cell >= 0 && command.Cell < Navigation.NodeCount)
+        { var (x,z) = Navigation.Center(command.Cell); if (!MissionCatapultMayHit(command.Target,command.Team,x,z)) return; Mission!.FireCatapult(MissionRuntime.BuildingHandle(command.Target),x,z); MissionReload[command.Target] = Tick+CatapultReloadTicks; return; }
         if (!Producers.TryGetValue(command.Target,out var producer) || producer.Team != command.Team) return;
         if (command.Kind == OrderKind.SetRallyResource)
         {
@@ -125,19 +132,23 @@ public sealed partial class SimWorld
 
     private void UpdateProduction()
     {
-        // ponytail: an upgrade pauses the building's training; the original shows it at the head of the queue (local skirmish-003).
-        foreach (var producer in Producers.Values.Where(p => p.Queue.Count > 0 && !(ConstructionSites.TryGetValue(p.Id,out var site) && site.Upgrading)))
+        foreach (var producer in Producers.Values.Where(p => p.Queue.Count > 0 && (!ConstructionSites.TryGetValue(p.Id,out var site) || site.Works.Count == 0 || site.Works[0].Kind == WorkKind.Unit)))
         {
             var rules = ProductionRules[producer.Queue[0].Unit];
+            if (!producer.Started)
+            {
+                if (rules.Population > 0 && PopulationUsed(producer.Team)+rules.Population > PopulationCapacity(producer.Team)) continue;
+                producer.Started = true;
+            }
             if (InstantBuildTeams.Contains(producer.Team)) producer.ProgressTicks = rules.DurationTicks;
             if (producer.ProgressTicks < rules.DurationTicks) producer.ProgressTicks++;
             if (producer.ProgressTicks < rules.DurationTicks) continue;
             var definition = Rules.Units[rules.Unit];
             int cell = ProductionExit(producer,definition);
             if (cell < 0) continue; // A finished unit waits until there is room outside the building.
-            var unit = Spawn(producer.Team,cell,definition);
+            var unit = Spawn(producer.Team,cell,definition); unit.Hired = true;
             int sequence = producer.Queue[0].Sequence;
-            producer.Queue.RemoveAt(0); producer.ProgressTicks = 0;
+            producer.Queue.RemoveAt(0); producer.ProgressTicks = 0; producer.Started = false; if (ConstructionSites.TryGetValue(producer.Id,out var home)) FinishWork(home,WorkKind.Unit);
             if (producer.RallyResource >= 0 && Workers.ContainsKey(definition.Name) && CanGather(producer.Team,producer.RallyResource))
                 BeginGather(new(Tick,sequence,producer.Team,[unit.Id],-1,producer.RallyResource,OrderKind.Gather),activating: true);
             else if (producer.RallyCell >= 0) Apply(new(Tick,sequence,producer.Team,[unit.Id],RallySpot(producer,unit),Kind: OrderKind.Move),activating: true);
@@ -179,7 +190,7 @@ public sealed partial class SimWorld
     }
 
     private string ProductionDigest() => ":production-rules:"+string.Join(';',ProductionRules.OrderBy(p => p.Key,StringComparer.Ordinal).Select(p => p.Value))
-        + ":producers:"+string.Join(';',Producers.Values.Select(p => $"{p.Id},{p.Team},{p.X},{p.Z},{p.ExitAnchor},{string.Join('/',p.Units)},{p.ProgressTicks},{p.RallyCell},{p.RallyResource},{string.Join('/',p.Queue.Select(q => q.Unit+"#"+q.Sequence))}"))
+        + ":producers:"+string.Join(';',Producers.Values.Select(p => $"{p.Id},{p.Team},{p.X},{p.Z},{p.ExitAnchor},{string.Join('/',p.Units)},{p.ProgressTicks},{p.Started},{p.RallyCell},{p.RallyResource},{string.Join('/',p.Queue.Select(q => q.Unit+"#"+q.Sequence))}"))
         + ":training-payments:"+string.Join(';',Producers.Values.SelectMany(p => p.Queue).Select(q => $"{q.Sequence},{q.FoodPaid},{q.OrePaid},{q.FatePaid}"))
         + ":population:"+MaxPopulation+","+InitialPopulationCapacity+","+string.Join(';',PopulationProvided.OrderBy(p => p.Key,StringComparer.Ordinal).Select(p => p.Key+"="+p.Value))
         + (UniqueGroupCapacity.Count > 0 ? ":heroes:"+MaxFate+","+string.Join(';',UniqueGroupCapacity.OrderBy(p => p.Key,StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value.Group}:{p.Value.Amount}")) : "")

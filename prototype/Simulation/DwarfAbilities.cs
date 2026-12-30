@@ -37,7 +37,7 @@ public sealed partial class SimWorld
         long dx = primary.X-arrow.X,dz = primary.Z-arrow.Z,lengthSquared = dx*dx+dz*dz;
         if (lengthSquared == 0) return;
         long length = IntegerMotion.SqrtCeiling(lengthSquared);
-        var victims = NearUnits(primary.X,primary.Z,arrow.ChainRangeMm).Where(u => u.Id != primary.Id && u.Team != source.Team
+        var victims = NearUnits(primary.X,primary.Z,arrow.ChainRangeMm).Where(u => u.Id != primary.Id && Enemies(u.Team,source.Team)
             && u.Present && CanSeeUnit(source.Team,u) && SeparationSquared(primary,u) <= (long)arrow.ChainRangeMm*arrow.ChainRangeMm
             && VerticalOverlap(primary.Y,primary.Definition.BodyHeightMm,u.Y,u.Definition.BodyHeightMm)
             && (long)(u.X-primary.X)*dx+(long)(u.Z-primary.Z)*dz > 0
@@ -49,8 +49,7 @@ public sealed partial class SimWorld
         {
             var pair = Rules.Pair(source.Definition.Id,victim.Definition.Id);
             long raw = arrow.RawDamageMilli+PlaceDamage(source,source.Definition.HitDamageAtRate(PlaceDamageAgainst(source,victim)),ranged:true,building:false);
-            long typed = raw*Rules.DamageScale(source.Definition,victim.Definition)/1_000_000;
-            long damage = pair.Invincible ? 0 : Math.Max(0,typed-(long)victim.ArmorMilli*arrow.ArmorDurationPpm/1_000_000);
+            long damage = pair.Invincible ? 0 : BlowAgainst(source,victim,raw,arrow.ArmorDurationPpm);
             damage = damage*arrow.ChainScalePpm/1_000_000;
             int y = primary.Y+primary.Definition.BodyHeightMm/2,targetY = victim.Y+victim.Definition.BodyHeightMm/2;
             long distance = IntegerMotion.SqrtCeiling(SeparationSquared(primary,victim)+(long)(y-targetY)*(y-targetY));

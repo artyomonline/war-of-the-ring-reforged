@@ -186,7 +186,7 @@ public static class WorkerTrafficChecks
                     foreach (var segment in u.Movement.Zip(u.Movement.Skip(1)))
                         safe &= body.CanTraverseGroundPoints(segment.First.X,segment.First.Z,segment.Second.X,segment.Second.Z);
                     // Workers inside a Mill or Foundry have no body.
-                    safe &= !u.Present || !world.Units.Any(other => other.Id != id && other.Present && SimWorld.BodiesOverlap(u,other));
+                    safe &= !u.Present || !world.Units.Any(other => other.Id != id && other.Present && world.BodiesOverlap(u,other));
                     if (before[id].CargoMilli > 0 && u.CargoMilli == 0) deliveries[id]++;
                     still[id] = u.Goal >= 0 && before[id] == (u.X,u.Z,u.CargoMilli) ? still[id]+1 : 0;
                     maximum[id] = Math.Max(maximum[id],still[id]);

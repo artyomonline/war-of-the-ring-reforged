@@ -45,14 +45,22 @@ public partial class GameAudio : Node
     {
         EnsureBuses();
         _reply = new AudioStreamPlayer { Bus = VoiceBus }; AddChild(_reply);
-        for (int i=0;i<12;i++) { var p = new AudioStreamPlayer3D { Bus = EffectsBus,MaxDistance = 65,UnitSize = 15 }; AddChild(p); _effects.Add(p); }
+        for (int i=0;i<24;i++) { var p = Battle(new AudioStreamPlayer3D()); AddChild(p); _effects.Add(p); }
         for (int i=0;i<4;i++) { var p = new AudioStreamPlayer3D { Bus = VoiceBus,MaxDistance = 50,UnitSize = 12 }; AddChild(p); _voices.Add(p); }
         for (int i=0;i<2;i++)
         {
             var ui = new AudioStreamPlayer { Bus = EffectsBus }; AddChild(ui); _ui.Add(ui);
         }
         _music = new AudioStreamPlayer { Bus = MusicBus }; AddChild(_music);
-        _music.Finished += () => _playlist?.Finish();
+        _music.Finished += () => { if (_playlist != null) _playlist.Finish(); else StartTrack(); };
+    }
+
+    /// <summary>Mac fork: a sound of the battlefield. The camera stands 28 to 40 m off, where the old 65 m reach and 15 m size left
+    /// a hit about 17 dB down and muffled, under the music. In view a fight is now clear, and it still fades with distance.</summary>
+    public static AudioStreamPlayer3D Battle(AudioStreamPlayer3D player)
+    {
+        player.Bus = EffectsBus;
+        player.MaxDistance = 110; player.UnitSize = 40; player.AttenuationFilterCutoffHz = 20500; return player;
     }
 
     private static void EnsureBuses()
@@ -150,8 +158,35 @@ public partial class GameAudio : Node
         _lastSpeech[(unit,kind)] = file; LastSpeechEvent = kind; LastSpeechUnit = unit; SpeechPlayed++; return true;
     }
 
+    /// <summary>Whose console sounds play: the Evil side has its own of each.</summary>
+    public bool EvilSide { get; set; }
+    private static readonly Dictionary<int,int> EvilTwins = new() { [227] = 285,[255] = 253,[290] = 286,[275] = 274,[291] = 287,[256] = 254,[276] = 288,[277] = 289,[149] = 236,[150] = 237,[243] = 238,[244] = 239,[245] = 240,[412] = 411 };
+
+    private AudioStreamPlayer? _narrator;
+    /// <summary>The side's narrator, never over himself or a mission's own line.</summary>
+    public bool Narrate(bool evil,string what)
+    {
+        if (_stopped || !Loaded || !_data.TryGetProperty("Narrator",out var said) || !said.GetProperty(evil ? "Evil" : "Good").TryGetProperty(what,out var file) || _line?.Playing == true) return false;
+        if (_narrator == null) { _narrator = new AudioStreamPlayer { Bus = VoiceBus }; AddChild(_narrator); } if (_narrator.Playing) return false;
+        _narrator.Stream = Stream(file.GetString()!); _narrator.Play(); return true;
+    }
+
+    private readonly Dictionary<string,(AudioStreamPlayer Player,int Id,float Level)> _loops = [];
+    /// <summary>A sound of the place that goes on (rain, wind), eased to its loudness; nothing plays at none.</summary>
+    public void Loop(string key,int effect,float volume,double delta)
+    {
+        if (_stopped || !Loaded) return; var held = _loops.GetValueOrDefault(key); if (held.Player == null && volume <= 0) return;
+        if (held.Player == null) { var made = new AudioStreamPlayer { Bus = EffectsBus,VolumeDb = -80 }; AddChild(made); held = (made,-1,0); made.Finished += () => { if (!_stopped) made.Play(); }; }
+        if (held.Id != effect) { try { held.Player.Stream = Stream($"combat/sounds/{effect}.wav"); held.Player.Play(); } catch (Exception error) when (error is IOException or InvalidOperationException or KeyNotFoundException) { GD.PushWarning($"Sound {effect}: {error.Message}"); } held.Id = effect; }
+        held.Level = Mathf.MoveToward(held.Level,volume,(float)delta*.25f); held.Player.VolumeDb = Mathf.LinearToDb(Math.Max(.0001f,held.Level)); _loops[key] = held;
+    }
+
+    /// <summary>How long the first clip of a sound event lasts.</summary>
+    public double Seconds(int eventId) => Loaded && _data.GetProperty("Effects").TryGetProperty(eventId.ToString(),out var sound) && sound.GetProperty("Clips") is { } clips && clips.GetArrayLength() > 0 ? Stream(clips[0].GetString()!).GetLength() : 0;
+
     public bool Effect(int eventId,Vector3? position = null)
     {
+        if (EvilSide && EvilTwins.TryGetValue(eventId,out int twin)) eventId = twin;
         if (_stopped || !Loaded || !_data.GetProperty("Effects").TryGetProperty(eventId.ToString(),out var sound)) return false;
         var clips = sound.GetProperty("Clips").EnumerateArray().Select(c => c.GetString()!).ToArray();
         if (clips.Length == 0) return false;
@@ -181,6 +216,9 @@ public partial class GameAudio : Node
         return true;
     }
 
+    /// <summary>A press on a dark button, with what its tip says.</summary>
+    public event Action<string>? Refused;
+
     public void HookControls(Node root)
     {
         // A populated subtree is visited by both this walk and ChildEnteredTree, including
@@ -195,6 +233,7 @@ public partial class GameAudio : Node
         {
             if (button is CheckBox check) check.Toggled += on => Effect(on ? 149 : 150);
             else button.ButtonDown += () => Effect(276);
+            button.GuiInput += input => { if (button.Disabled && input is InputEventMouseButton { Pressed: true,ButtonIndex: MouseButton.Left }) Refused?.Invoke(button.TooltipText); };
         }
         foreach (var child in root.GetChildren()) HookControls(child);
     }
@@ -215,6 +254,23 @@ public partial class GameAudio : Node
         StartMusicTrack();
     }
 
+    private AudioStreamPlayer? _line;
+    /// <summary>A mission's spoken line, over whatever was being said.</summary>
+    public void PlayLine(byte[] ogg)
+    {
+        if (_stopped) return; if (_line == null) { _line = new AudioStreamPlayer { Bus = VoiceBus }; AddChild(_line); }
+        _line.Stop(); _line.Stream = ogg[0] == 'R' ? AudioStreamWav.LoadFromBuffer(ogg) : AudioStreamOggVorbis.LoadFromBuffer(ogg); _line.Play();
+    }
+    public void StopLine() => _line?.Stop();
+    /// <summary>Whether a spoken line is still going.</summary>
+    public bool Speaking => _line?.Playing == true;
+    public void HoldMusic(bool held) => _music.StreamPaused = held;
+
+    private List<byte[]>? _tracks; private int _track;
+    /// <summary>A mission's own music, one piece after another.</summary>
+    public void PlayTracks(List<byte[]> tracks) { if (_stopped) return; _playlist = null; _tracks = tracks; _track = 0; StartTrack(); }
+    private void StartTrack() { if (_tracks is not { Count: > 0 } tracks) return; _music.Stop(); _music.Stream = AudioStreamOggVorbis.LoadFromBuffer(tracks[_track++%tracks.Count]); _music.Play(); }
+
     private void StartMusicTrack()
     {
         if (_playlist?.Current is not { } track) return;
@@ -233,6 +289,7 @@ public partial class GameAudio : Node
     {
         if (_stopped) return; _stopped = true;
         foreach (var p in _effects.Concat(_voices)) { p.Stop(); p.Stream = null; }
+        _line?.Stop(); _narrator?.Stop(); foreach (var held in _loops.Values) { held.Player.Stop(); held.Player.Stream = null; }
         foreach (var p in _ui.Append(_music).Append(_reply)) { p.Stop(); p.Stream = null; }
         foreach (var stream in _streams.Values) stream.Dispose(); _streams.Clear();
     }

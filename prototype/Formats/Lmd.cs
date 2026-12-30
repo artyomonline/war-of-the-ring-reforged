@@ -7,8 +7,8 @@ public sealed record LmdRef(int Id,string Path,uint StateMask);
 public sealed record LmdMeshSlot(LmdRef Mesh,int Weight,string WeightPath);
 public sealed record LmdTextureSlot(LmdRef Texture,int[] Channels);
 /// <summary>An attached model, effect or cloth: Joint -1 when not on a joint; Offset is quaternion w x y z, position
-/// x y z, scale.</summary>
-public sealed record LmdAttachment(string Kind,int Id,string Path,int Joint,float[] Offset,bool Shown,uint StateMask);
+/// x y z, scale. A cloth names a group of joints instead (Group), one for each of its pins.</summary>
+public sealed record LmdAttachment(string Kind,int Id,string Path,int Joint,float[] Offset,bool Shown,uint StateMask,int Group = -1);
 public sealed record LmdJointSet(uint[] Joints,string Name,uint[] Flags);
 public sealed record LmdBox(int Layer,int Joint,byte Flag,float[] Vectors);
 public sealed record LmdClothGroup(double Version,uint[] Indices,string? Name,uint[]? Flags);
@@ -261,7 +261,7 @@ public sealed class LmdModel
         uint tag = r.U32();
         if (tag == 0x65) { if (kind == "cloth") r.U32(); else r.Bytes(15); }
         else if (tag != 0x64) throw new InvalidDataException($"attachment: unknown tail 0x{tag:x} at 0x{r.Position-4:x}");
-        return new(kind,id,path,toJoint != 0 ? joint : -1,offset,shown != 0,mask);
+        return new(kind,id,path,toJoint != 0 ? joint : -1,offset,shown != 0,mask,toJoint == 3 ? joint : -1);
     }
 
     private static void Trailer(Cursor r,LmdModel m)

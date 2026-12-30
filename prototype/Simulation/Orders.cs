@@ -1,6 +1,6 @@
 namespace Reforged.Simulation;
 
-public enum OrderKind { Idle, Move, Attack, AttackMove, Stop, HoldGround, Guard, Patrol, ForceAttack, ToggleWalkRun, UseAbility, Gather, Build, CancelConstruction, Train, CancelTraining, SetRallyPoint, PlaceBuilding, AttackStructure, SetRallyResource, Upgrade, CancelUpgrade, Research, CancelResearch, ApproachStructure, ReturnCargo, SetHerbsTargeting, PurchaseAbility, UseGlobalPower, UsePlacePower, Ungarrison }
+public enum OrderKind { Idle, Move, Attack, AttackMove, Stop, HoldGround, Guard, Patrol, ForceAttack, ToggleWalkRun, UseAbility, Gather, Build, CancelConstruction, Train, CancelTraining, SetRallyPoint, PlaceBuilding, AttackStructure, SetRallyResource, Upgrade, CancelUpgrade, Research, CancelResearch, ApproachStructure, ReturnCargo, SetHerbsTargeting, PurchaseAbility, UseGlobalPower, UsePlacePower, Ungarrison, MissionSkip, MissionSelect, MissionPush, Demolish, MissionFree }
 public sealed record PendingOrder(OrderKind Kind,int Cell,int Target,int Sequence,int AbilitySlot = 0,int? TargetX = null,int? TargetZ = null)
 {
     public static PendingOrder From(SimCommand command)
@@ -164,8 +164,8 @@ public sealed partial class SimWorld
         if (unit.OrderTarget >= 0 && Units[unit.OrderTarget].Health <= 0)
         { ReleaseCombat(unit); unit.Order = OrderKind.Idle; unit.OrderTarget = unit.OrderDestination = -1; return; }
         var anchor = GuardAnchor(unit);
-        if (unit.Target >= 0 && (DistanceSquared(Units[unit.Target].X,Units[unit.Target].Z,anchor.X,anchor.Z) > 6000L*6000
-            || DistanceSquared(unit.X,unit.Z,anchor.X,anchor.Z) > 8000L*8000))
+        if (unit.Target >= 0 && (DistanceSquared(Units[unit.Target].X,Units[unit.Target].Z,anchor.X,anchor.Z) > GuardReach(unit)*GuardReach(unit)
+            || DistanceSquared(unit.X,unit.Z,anchor.X,anchor.Z) > (GuardReach(unit)+2000)*(GuardReach(unit)+2000)))
         { ReleaseCombat(unit); unit.GuardPlanTick = -1; }
         if (unit.Target >= 0 || (unit.GuardPlanTick >= 0 && Tick-unit.GuardPlanTick < 10)) return;
         unit.GuardPlanTick = Tick;
@@ -175,6 +175,10 @@ public sealed partial class SimWorld
         int goal = Nav(unit).FormationSlot(anchor.Node,reserved);
         if (goal >= 0 && (goal != unit.Goal || unit.Path.Count == 0)) { unit.OrderDestination = goal; PlanOrderRoute(unit,goal); }
     }
+
+    /// <summary>How far from its post a guard fights: 6 m in a skirmish; in a campaign, whose scripts set most camps to guard, the
+    /// install's WorldVariables GuardingRadius of 10 m, and further while it answers a call for help.</summary>
+    private long GuardReach(SimUnit unit) => Mission == null ? 6000 : Tick < unit.HelpUntil ? unit.HelpFar : 10000;
 
     private bool MayAcquire(SimUnit unit,SimUnit enemy,bool flank=false)
     {
@@ -201,8 +205,8 @@ public sealed partial class SimWorld
         if (unit.Order == OrderKind.Guard)
         {
             var anchor = GuardAnchor(unit);
-            return DistanceSquared(enemy.X,enemy.Z,anchor.X,anchor.Z) <= 6000L*6000
-                && DistanceSquared(unit.X,unit.Z,anchor.X,anchor.Z) <= 8000L*8000;
+            return DistanceSquared(enemy.X,enemy.Z,anchor.X,anchor.Z) <= GuardReach(unit)*GuardReach(unit)
+                && DistanceSquared(unit.X,unit.Z,anchor.X,anchor.Z) <= (GuardReach(unit)+2000)*(GuardReach(unit)+2000);
         }
         return true;
     }

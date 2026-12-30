@@ -7,7 +7,7 @@ public sealed partial class SimWorld
         if (!ai.Personality.UsesSpecialAbilities || !Economies.TryGetValue(ai.Team,out var bank) || Rules.GlobalPowers.Count == 0) return;
         var powers = Rules.GlobalPowers.Where(p => p.Faction == FactionOf(ai.Team)).ToArray();
         var allies = ActiveUnits.Where(u => u.Team == ai.Team && u.Present && !IsAiWorker(u)).OrderBy(u => u.Id).ToArray();
-        var enemies = ActiveUnits.Where(u => u.Present && u.Team >= 0 && u.Team != ai.Team && CanSeeUnit(ai.Team,u)
+        var enemies = ActiveUnits.Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,ai.Team) && CanSeeUnit(ai.Team,u)
             && (DistanceSquared(bx,bz,u.X,u.Z) <= (long)AiDefenseRadiusMm*AiDefenseRadiusMm
                 || allies.Any(a => SeparationSquared(a,u) <= 20000L*20000))).OrderBy(u => u.Id).ToArray();
         if (enemies.Length == 0) return;

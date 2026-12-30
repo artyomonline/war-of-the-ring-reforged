@@ -1,12 +1,10 @@
 namespace Reforged.Presentation;
 
 /// <summary>How much a hit bleeds (build-131, owner rule): harder blows throw more blood, and a unit bleeds more often
-/// the more it is wounded. The original bleeds on every hit at its source counts; this Reforged option
-/// (<c>scaled_blood</c>) tones that down. Critical bursts, death pools and weapon flashes are not scaled.</summary>
+/// the more it is wounded. The original bleeds on every hit at its source counts; the Scaled blood setting
+/// tones that down. Critical bursts, death pools and weapon flashes are not scaled.</summary>
 public static class BloodIntensity
 {
-    public const string Option = "scaled_blood";
-
     /// <summary>Particle multiplier by the hit's damage: half at no damage, the source counts at 25, half again from
     /// 50 damage upward, linear in between.</summary>
     public static double AmountScale(long damageMilli) => Math.Clamp(.5+damageMilli/50_000.0,.5,1.5);

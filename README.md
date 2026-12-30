@@ -22,9 +22,9 @@ pull requests are still welcome.
 | Part | Progress | Where it stands |
 | --- | --- | --- |
 | Engine | <img src="docs/progress/70.svg" alt="70%" width="240"> | Reads the original's archives, database, models, maps, audio and text; deterministic simulation, rendering, fog of war, HUD, menus and launcher. Works, needs polishing. |
-| Campaign | <img src="docs/progress/0.svg" alt="0%" width="240"> | Not started. |
+| Campaign | <img src="docs/progress/80.svg" alt="80%" width="240"> | The Good (11 missions) and Evil (10) campaigns and their tutorials, run by the install's own mission scripts: objectives, scenes, briefings, difficulty, saves. Playable, needs play-testing. See [docs/CAMPAIGN.md](docs/CAMPAIGN.md). |
 | Skirmish | <img src="docs/progress/80.svg" alt="80%" width="240"> | The install's maps against bots, as Good or Evil: economy, construction, research, heroes, abilities, places of power. Playable, needs polishing. |
-| Multiplayer | <img src="docs/progress/0.svg" alt="0%" width="240"> | Not started. |
+| Multiplayer | <img src="docs/progress/50.svg" alt="50%" width="240"> | Two players on one local network, with or without bots, each side or allied. No internet play. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md). |
 
 ## Why this exists
 
@@ -88,8 +88,14 @@ full list is in [docs/README.md](docs/README.md#controls).
 **Something went wrong?** Start `WarOfTheRingReforged.console.exe` instead to see the log, and
 [open an issue](https://github.com/genikaro/war-of-the-ring-reforged/issues) with the build number
 (it's in the zip's name) and `logs\godot.log` from
-`%APPDATA%\Godot\app_userdata\War of the Ring Reforged — Prototype`. Deleting that folder resets
+`%APPDATA%\Godot\app_userdata\War of the Ring Reforged`. Deleting that folder resets
 all settings; nothing is ever written into the game's folder.
+
+### On a Mac
+
+Needs an Apple Silicon Mac (M1 or newer) with macOS 14 or newer, and the files of an installed original (the folder with
+`Archives` and `Database`; `Scripts` and `Movies` for the campaigns). [docs/MAC.md](docs/MAC.md) tells how to install, what to
+do when macOS blocks the app, and how to build it.
 
 ## Debug mode
 

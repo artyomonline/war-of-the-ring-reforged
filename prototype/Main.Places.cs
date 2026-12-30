@@ -50,7 +50,13 @@ public partial class Main
     /// <summary>A map's place-of-power object: the simulated place at its ground anchor and its zone ring, shown when selected.</summary>
     private void AddPlaceOfPower(int id,string type,Node3D root)
     {
-        var place = _world!.AddPlaceOfPower(id,type,(int)Math.Round(-root.GlobalPosition.X*1000),(int)Math.Round(root.GlobalPosition.Z*1000));
+        DressPlace(_world!.AddPlaceOfPower(id,type,(int)Math.Round(-root.GlobalPosition.X*1000),(int)Math.Round(root.GlobalPosition.Z*1000)),root);
+    }
+
+    /// <summary>The place's own model and its zone ring under a root that already stands.</summary>
+    private void DressPlace(PlaceOfPower place,Node3D root)
+    {
+        int id = place.Id;
         // Keep the map placement's anchor, scale and rotation. Replace its placeholder before registering picking meshes.
         if (_placeModels.TryGetValue(place.Type,out string? file))
         {

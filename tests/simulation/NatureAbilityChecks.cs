@@ -110,11 +110,11 @@ static class NatureAbilityChecks
         check(front.Health==925 && side.Health==925 && back.Health==1000 && ally.Health==1000,"Savage Blow hits the inclusive 4 m forward arc and excludes allies and the rear");
         check(front.KnockbackUntil>w.Tick && immune.Health==925 && immune.KnockbackUntil<0,"knockback immunity prevents displacement without preventing the 75 damage");
         check(w.AbilityEvents.Any(e=>e.Kind==AbilityEventKind.SavageBlow && e.Target==immune.Id),"knockback-immune victims still receive Savage Blow's impact effect");
-        int start=front.Z;Step(w,20);check(front.Z>start && !SimWorld.BodiesOverlap(front,b),"knockback moves the victim away without overlapping the caster");
+        int start=front.Z;Step(w,20);check(front.Z>start && !w.BodiesOverlap(front,b),"knockback moves the victim away without overlapping the caster");
         check(b.AbilityReadyAt[1]>w.Tick,"Savage Blow has a fifteen-second recharge");
         var wall=World();var source=wall.Spawn(0,Cell(20),Bear);var victim=wall.Spawn(1,Cell(20,23),Dummy);
         wall.Spawn(0,Cell(20,25),Dummy);Cast(wall,source,1);Step(wall,22);
-        check(victim.Z<25500 && wall.Units.Where(u=>u.Id!=victim.Id).All(u=>!SimWorld.BodiesOverlap(victim,u)),"knockback stops before occupied ground instead of passing through units");
+        check(victim.Z<25500 && wall.Units.Where(u=>u.Id!=victim.Id).All(u=>!wall.BodiesOverlap(victim,u)),"knockback stops before occupied ground instead of passing through units");
         var blocked=World();var bear=blocked.Spawn(0,Cell(20),Bear);var unit=blocked.Spawn(1,Cell(20,23),Dummy);
         blocked.Navigation.Allowed[Cell(20,25)]=false;Cast(blocked,bear,1);Step(blocked,22);
         check(unit.Z<25000 && blocked.Navigation.CanTraverseGroundPoints(unit.X,unit.Z,unit.X,unit.Z),"knockback cannot cross blocked terrain");

@@ -35,6 +35,8 @@ public sealed partial class GridNavigation
     /// <summary>Build-162: ground cells with surface layers above them (fixed once the graph is built), so a body's
     /// rasterization skips the dictionary lookup on the cells that have none.</summary>
     private bool[] _hasSurfaceColumn = [];
+    /// <summary>Cells a body's rim may cover: the walkable ones, and those around a bridge's joints with the bank.</summary>
+    private readonly bool[] _footing;
     private readonly Dictionary<int, NavigationObstacle> _obstacles = [];
     private readonly HashSet<int> _activeObstacles = [];
     private readonly Dictionary<int, int> _blockedNodes = [];
@@ -72,6 +74,9 @@ public sealed partial class GridNavigation
     public int LastFullFlood { get; private set; }
     public bool FloodReached(int flood,int node) => flood != 0 && node >= 0 && node < _search.Length && _search[node].Closed == flood;
     public int BodyRadiusMm { get; }
+    /// <summary>Mac fork: how far a body keeps from ground painted shut. The original's own regions cover every painted cell for every walker, so no
+    /// body may be kept off the outer ones: that shut the narrow ways between rocks. Buildings and things still take the whole body.</summary>
+    private int EdgeRadius => Math.Min(BodyRadiusMm,350);
     public int BodyHeightMm { get; }
     private bool TypedBody => BodyRadiusMm != 350 || BodyHeightMm != 700;
     public int Revision { get; private set; }
@@ -114,6 +119,13 @@ public sealed partial class GridNavigation
         foreach (int link in _surfaces[i].Links.Where(n => n >= GroundCount))
             if (!_surfaces[link-GroundCount].Links.Contains(GroundCount+i))
                 throw new ArgumentException("Surface edges must be bidirectional");
+        // Mac fork: the bank at a bridge's end. The cells beside and under the deck are painted unwalkable, so a body wider than
+        // half a cell found no footing on the cells the deck joins and could not step onto it. A body's rim may now hang over
+        // the cells within two of a joint; its centre still needs a walkable cell.
+        _footing = (bool[])Allowed.Clone();
+        foreach (int cell in _groundLinks.Keys)
+            for (int z = Math.Max(0,cell/width-2); z <= Math.Min(height-1,cell/width+2); z++)
+                for (int x = Math.Max(0,cell%width-2); x <= Math.Min(width-1,cell%width+2); x++) _footing[z*width+x] = true;
         _hasSurfaceColumn = new bool[GroundCount];
         foreach (int cell in _surfaceColumns.Keys) _hasSurfaceColumn[cell] = true;
         _bodyBlockedNode = new bool[NodeCount]; _blockedNodeCount = new int[NodeCount];
@@ -160,34 +172,18 @@ public sealed partial class GridNavigation
         }
     }
 
-    // Conservative projectile visibility from navigation data. Blocked ground
-    // columns are opaque, except where a deck supports the ray above them.
-    // Surface planes and terrain block crossings; units do not block arrows.
-    public bool HasLineOfFire(int ax,int ay,int az,int bx,int by,int bz)
-    {
-        int steps = Math.Max(1,(Math.Max(Math.Abs(bx-ax),Math.Abs(bz-az))+199)/200);
-        int previousY = ay;
-        for (int i = 0; i <= steps; i++)
-        {
-            int x = ax+(int)((long)(bx-ax)*i/steps),z = az+(int)((long)(bz-az)*i/steps);
-            int y = ay+(int)((long)(by-ay)*i/steps),cell = Cell(x,z);
-            if (cell < 0 || GroundHeight(x,z) >= y) return false;
-            _surfaceColumns.TryGetValue(cell,out var surfaces);
-            if (!CanStand(cell) && (surfaces == null || !surfaces.Any(n => CanStand(n) && NodeHeight(n) < Math.Min(previousY,y)))) return false;
-            if (surfaces != null && surfaces.Any(n => NodeHeight(n) >= Math.Min(previousY,y)
-                && NodeHeight(n) <= Math.Max(previousY,y))) return false;
-            previousY = y;
-        }
-        return true;
-    }
-
     /// <summary>Build-138: whether a body of this size has its clearance profile on this map. A cache imported before a unit with a new
     /// body was added has none, and the unit cannot appear there.</summary>
     public bool HasBody(int radius,int height) => radius == BodyRadiusMm && height == BodyHeightMm || _bodyGraphs.ContainsKey((radius,height))
         || _profiles.Count == 0 || _profiles.ContainsKey((radius,height));
 
+    /// <summary>Mac fork: the original's walkers all share one painted grid, whatever their size. In a mission whose gates or caves are too
+    /// tight for the bodies measured here, wider ones take the ways of this one.</summary>
+    public (int Radius,int Height)? Narrow { get; set; }
+
     public GridNavigation ForBody(int radius,int height)
     {
+        if (Narrow is { } narrow && radius > narrow.Radius) (radius,height) = narrow;
         if (radius == BodyRadiusMm && height == BodyHeightMm) return this;
         if (_bodyGraphs.TryGetValue((radius,height),out var found)) return found;
         _profiles.TryGetValue((radius,height),out var profile);
@@ -309,8 +305,8 @@ public sealed partial class GridNavigation
     {
         if (_terrainFits.TryGetValue(cell,out bool fit)) return fit;
         var (x,z) = Center(cell);
-        return _terrainFits[cell] = x >= BodyRadiusMm && z >= BodyRadiusMm && x+BodyRadiusMm <= Width*(long)CellSize
-            && z+BodyRadiusMm <= Height*(long)CellSize && SweptColumns(x,z,x,z).All(n => Allowed[n]);
+        return _terrainFits[cell] = x >= EdgeRadius && z >= EdgeRadius && x+EdgeRadius <= Width*(long)CellSize
+            && z+EdgeRadius <= Height*(long)CellSize && SweptColumns(x,z,x,z).All(n => _footing[n]);
     }
     private int Column(int node) => node < GroundCount ? node : _surfaces[node-GroundCount].Cell;
     public (int X, int Z) Center(int cell)
@@ -330,6 +326,13 @@ public sealed partial class GridNavigation
         if (cell < 0) return -1;
         if (_surfaceColumns.TryGetValue(cell, out var nodes))
             foreach (int node in nodes) if (NodeHeight(node) > NodeHeight(best)) best = node;
+        return best;
+    }
+    /// <summary>The ground or the deck above it that lies nearest a height: a wall's walk, a tower's storey.</summary>
+    public int LevelNode(int x, int z, int height)
+    {
+        int cell = Cell(x, z), best = cell; if (cell < 0) return -1;
+        if (_surfaceColumns.TryGetValue(cell, out var nodes)) foreach (int node in nodes) if (Math.Abs(NodeHeight(node)-height) < Math.Abs(NodeHeight(best)-height)) best = node;
         return best;
     }
     public int PickHeight(int x, int z)
@@ -771,9 +774,9 @@ public sealed partial class GridNavigation
     private void AddSweptRows(List<(int Start,int Length)> rows, int ax, int az, int bx, int bz)
     {
         long dx = bx-ax, dz = bz-az;
-        int xmin = Math.Max(0,Math.Min(ax,bx)-BodyRadiusMm)/CellSize, xmax = Math.Min(Width-1,(Math.Max(ax,bx)+BodyRadiusMm)/CellSize);
-        int zmin = Math.Max(0,Math.Min(az,bz)-BodyRadiusMm)/CellSize, zmax = Math.Min(Height-1,(Math.Max(az,bz)+BodyRadiusMm)/CellSize);
-        long limit = (CellSize+2L*BodyRadiusMm)*(Math.Abs(dx)+Math.Abs(dz)), slope = 2L*CellSize*dz;
+        int xmin = Math.Max(0,Math.Min(ax,bx)-EdgeRadius)/CellSize, xmax = Math.Min(Width-1,(Math.Max(ax,bx)+EdgeRadius)/CellSize);
+        int zmin = Math.Max(0,Math.Min(az,bz)-EdgeRadius)/CellSize, zmax = Math.Min(Height-1,(Math.Max(az,bz)+EdgeRadius)/CellSize);
+        long limit = (CellSize+2L*EdgeRadius)*(Math.Abs(dx)+Math.Abs(dz)), slope = 2L*CellSize*dz;
         for (int z = zmin; z <= zmax; z++)
         {
             long offset = (CellSize-2L*ax)*dz-(2*z*(long)CellSize+CellSize-2L*az)*dx;
@@ -789,9 +792,9 @@ public sealed partial class GridNavigation
     private void AddSweptColumnsByCell(List<int> cells, int ax, int az, int bx, int bz)
     {
         long dx = bx-ax, dz = bz-az;
-        int xmin = Math.Max(0,Math.Min(ax,bx)-BodyRadiusMm)/CellSize, xmax = Math.Min(Width-1,(Math.Max(ax,bx)+BodyRadiusMm)/CellSize);
-        int zmin = Math.Max(0,Math.Min(az,bz)-BodyRadiusMm)/CellSize, zmax = Math.Min(Height-1,(Math.Max(az,bz)+BodyRadiusMm)/CellSize);
-        long limit = (CellSize+2L*BodyRadiusMm)*(Math.Abs(dx)+Math.Abs(dz)), slope = 2L*CellSize*dz;
+        int xmin = Math.Max(0,Math.Min(ax,bx)-EdgeRadius)/CellSize, xmax = Math.Min(Width-1,(Math.Max(ax,bx)+EdgeRadius)/CellSize);
+        int zmin = Math.Max(0,Math.Min(az,bz)-EdgeRadius)/CellSize, zmax = Math.Min(Height-1,(Math.Max(az,bz)+EdgeRadius)/CellSize);
+        long limit = (CellSize+2L*EdgeRadius)*(Math.Abs(dx)+Math.Abs(dz)), slope = 2L*CellSize*dz;
         for (int z = zmin; z <= zmax; z++)
         {
             // cross(x) = slope*x + offset must stay within +-limit.
@@ -852,8 +855,8 @@ public sealed partial class GridNavigation
     public bool CanTraverseGroundPoints(int ax, int az, int bx, int bz, IReadOnlySet<int>? occupied = null)
     {
         using var time = SimProfiler.Time("CanTraverseGroundPoints");
-        if (Math.Min(ax,bx) < BodyRadiusMm || Math.Min(az,bz) < BodyRadiusMm
-            || Math.Max(ax,bx)+(long)BodyRadiusMm > Width*(long)CellSize || Math.Max(az,bz)+(long)BodyRadiusMm > Height*(long)CellSize) return false;
+        if (Math.Min(ax,bx) < EdgeRadius || Math.Min(az,bz) < EdgeRadius
+            || Math.Max(ax,bx)+(long)EdgeRadius > Width*(long)CellSize || Math.Max(az,bz)+(long)EdgeRadius > Height*(long)CellSize) return false;
         int from = Cell(ax,az);
         bool physical = TypedBody || UsesPreciseFootprints;
         // Build-168: the swept cells as row intervals (the same cells in the same order). Every test below asks whether
@@ -863,7 +866,7 @@ public sealed partial class GridNavigation
         AddSweptRows(rows,ax,az,bx,bz);
         foreach (var (start,length) in rows)
         {
-            if (physical) { if (Allowed.AsSpan(start,length).Contains(false)) return false; continue; }
+            if (physical) { if (_footing.AsSpan(start,length).Contains(false)) return false; continue; }
             for (int n = start; n < start+length; n++)
                 if (!CanStand(n) || (n != from && occupied?.Contains(n) == true)) return false;
         }

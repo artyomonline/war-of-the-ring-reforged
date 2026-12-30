@@ -57,9 +57,9 @@ static class RangedSpacingChecks
                 {
                     double distance=Math.Sqrt(SimWorld.SeparationSquared(unit,other));
                     nearest=Math.Min(nearest,distance/(unit.Definition.BodyRadiusMm+other.Definition.BodyRadiusMm));
-                    safe&=!SimWorld.BodiesOverlap(unit,other);
+                    safe&=!world.BodiesOverlap(unit,other);
                     var p=MovementPlayback.Sample(unit.Movement,.5); var q=MovementPlayback.Sample(other.Movement,.5);
-                    safe&=(p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)>=Math.Pow(SimWorld.BodySeparation(unit,other),2)-4;
+                    safe&=(p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)>=Math.Pow(world.BodySeparation(unit,other),2)-4;
                 }
                 if(tick>=400) { samples++; if(nearest<.80) crowded++; }
             }

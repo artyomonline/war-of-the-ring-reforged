@@ -23,26 +23,34 @@ public sealed partial class SimWorld
     private bool NodeOccupied(SimUnit unit,int node)
     {
         bool fast = NodeOccupiedLocal(unit,node);
-        if (VerifyFastPaths) Verified(fast,OccupiedNodes(unit.Id).Contains(node),$"node {node} occupied for unit {unit.Id}");
+        if (VerifyFastPaths) { bool uniform = UniformBodies() && unit.Definition.BodyRadiusMm == 350; Verified(fast,Units.Any(other => TakesNode(unit,other,node,uniform)),$"node {node} occupied for unit {unit.Id}"); };
         return fast;
     }
 
     private bool NodeOccupiedLocal(SimUnit unit,int node)
     {
-        int radius = unit.Definition.BodyRadiusMm,height = unit.Definition.BodyHeightMm;
+        int radius = unit.Definition.BodyRadiusMm;
         bool uniform = radius == 350;
         if (uniform) foreach (var u in Units) if (u.Definition.BodyRadiusMm != 350) { uniform = false; break; }
         var (x,z) = Navigation.Center(node);
         // A unit's position is within a cell of its node, or anywhere along a link while passing over one (links
         // are added whole); movement earlier in the tick is covered by the grid's own movement bound.
         int bound = (uniform ? 0 : SeparationBound(unit))+3*Navigation.CellSize;
-        foreach (var other in Grid.AlongMovement(x,z,x,z,bound,_localScan))
-        {
-            if (other.Id == unit.Id || !other.Present) continue;
-            if (other.Node == node || other.TransitNode == node && !other.GroundSegment) return true;
-            if (!uniform && Navigation.BodyCovers(node,other.X,other.Y,other.Z,other.Definition.BodyHeightMm,BodySeparation(unit,other),height)) return true;
-        }
+        foreach (var other in Grid.AlongMovement(x,z,x,z,bound,_localScan)) if (TakesNode(unit,other,node,uniform)) return true;
         return false;
+    }
+
+    /// <summary>Whether this one unit keeps the asking one off a node: friends who squeeze past or walk on the same way do not always.</summary>
+    private bool TakesNode(SimUnit unit,SimUnit other,int node,bool uniform)
+    {
+        var (x,z) = Navigation.Center(node); int height = unit.Definition.BodyHeightMm;
+        if (other.Id == unit.Id || !other.Present || Leaves(unit,other,x,z)) return false;
+        if (Tick < unit.SlipUntil && Room(unit,other) is var room && room < BodySeparation(unit,other))
+            return VerticalOverlap(Navigation.NodeHeight(node),height,other.Y,other.Definition.BodyHeightMm) && DistanceSquared(x,z,other.X,other.Z) < (long)room*room;
+        if (unit.Node < Navigation.GroundCount && Navigation.Center(unit.Node) is var (ux,uz) && WalksOn(unit,other,x-ux,z-uz))
+            return !Leads(unit,other,x-ux,z-uz) && DistanceSquared(x,z,other.X,other.Z) < (long)BodySeparation(unit,other)*BodySeparation(unit,other) && DistanceSquared(unit.X,unit.Z,x,z) < 2_250_000;
+        return other.Node == node || other.TransitNode == node && !other.GroundSegment
+            || !uniform && Navigation.BodyCovers(node,other.X,other.Y,other.Z,other.Definition.BodyHeightMm,BodySeparation(unit,other),height);
     }
 
     /// <summary>Build-168: OccupiedNodes(-1).Contains(node) without building the set (the default 350 mm body asking):
@@ -66,10 +74,11 @@ public sealed partial class SimWorld
     /// <summary>Whether another present unit's body overlaps this one's at a point it would step to.</summary>
     private bool BodyBlockedAt(SimUnit unit,int x,int y,int z)
     {
+        bool Bars(SimUnit other) => other.Id != unit.Id && other.Present && BodyOverlapAt(unit,x,y,z,other) && !Leaves(unit,other,x,z) && Room(unit,other) is var room && DistanceSquared(x,z,other.X,other.Z) < (long)room*room;
         bool fast = false;
         foreach (var other in Grid.Near(x,z,SeparationBound(unit),_localScan))
-            if (other.Id != unit.Id && other.Present && BodyOverlapAt(unit,x,y,z,other)) { fast = true; break; }
-        if (VerifyFastPaths) Verified(fast,ActiveUnits.Any(other => other.Id != unit.Id && other.Present && BodyOverlapAt(unit,x,y,z,other)),
+            if (Bars(other)) { fast = true; break; }
+        if (VerifyFastPaths) Verified(fast,ActiveUnits.Any(Bars),
             $"body overlap for unit {unit.Id}");
         return fast;
     }
@@ -100,11 +109,11 @@ public sealed partial class SimWorld
     private bool AllyFightingNear(SimUnit unit,SimUnit enemy)
     {
         bool Fighting(SimUnit ally) => ally.Id!=unit.Id && ally.Team==unit.Team && ally.Present
-            && SeparationSquared(unit,ally)<=(long)IdleAwarenessMm*IdleAwarenessMm
+            && SeparationSquared(unit,ally)<=(long)Awareness(unit)*Awareness(unit)
             && ((ally.Target==enemy.Id && (ally.Attacking || ally.StrikeActive))
                 || (enemy.Target==ally.Id && (enemy.Attacking || enemy.StrikeActive)));
         bool fast = false;
-        foreach (var ally in Grid.Nearby(unit.X,unit.Z,IdleAwarenessMm)) if (Fighting(ally)) { fast = true; break; }
+        foreach (var ally in Grid.Nearby(unit.X,unit.Z,Awareness(unit))) if (Fighting(ally)) { fast = true; break; }
         if (VerifyFastPaths) Verified(fast,ActiveUnits.Any(Fighting),$"ally fighting near unit {unit.Id}");
         return fast;
     }

@@ -20,6 +20,7 @@ public sealed class FogOverlay
         render_mode unshaded, depth_draw_never, depth_test_disabled, cull_disabled, blend_mix, fog_disabled, shadows_disabled;
         uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
         uniform sampler2D sight : filter_linear, repeat_disable;
+        uniform sampler2D explored : filter_linear, repeat_disable;
         uniform vec2 map_size = vec2(1.0);
         uniform vec4 haze : source_color = vec4(0.16, 0.2, 0.2, 1.0);
         uniform float strength = 0.55;
@@ -30,9 +31,12 @@ public sealed class FogOverlay
             vec4 view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
             vec3 world = (INV_VIEW_MATRIX * vec4(view.xyz / view.w, 1.0)).xyz;
             // The map's x runs along -X in Godot (the export mirrors it); its z along +Z.
-            float seen = texture(sight, vec2(-world.x / map_size.x, world.z / map_size.y)).r;
+            vec2 at = vec2(-world.x / map_size.x, world.z / map_size.y);
+            float seen = texture(sight, at).r;
+            // Where the side has never looked the haze is whole: recordings show Helm's Deep's unseen field in the map's own (33,37,46).
+            float veil = strength * (1.0 - seen), known = texture(explored, at).r;
             ALBEDO = haze.rgb;
-            ALPHA = strength * (1.0 - seen);
+            ALPHA = 1.0 - (1.0 - veil) * known;
         }
         """;
     private const float FadeSeconds = .33f;
@@ -42,6 +46,8 @@ public sealed class FogOverlay
     private readonly FogFade _fade;
     private readonly Image _image;
     private readonly ImageTexture _texture;
+    /// <summary>What was ever seen, for a campaign map's shroud.</summary>
+    private readonly FogFade _known; private readonly Image _knownImage; private readonly ImageTexture _knownTexture; private readonly byte[] _explored; private bool _shroud;
     private readonly ShaderMaterial _material;
     /// <summary>The sides last shown (null: none, so the next shown set jumps in).</summary>
     private int[]? _teams;
@@ -55,6 +61,8 @@ public sealed class FogOverlay
         _texture = ImageTexture.CreateFromImage(_image);
         var material = _material = new ShaderMaterial { Shader = new Shader { Code = ShaderCode },RenderPriority = 100 };
         material.SetShaderParameter("sight",_texture);
+        _explored = new byte[_width*_height]; Array.Fill(_explored,(byte)1); _known = new FogFade(_width,_height); _known.Retarget(_explored); _known.Step(1);
+        _knownImage = Image.CreateFromData(_width,_height,false,Image.Format.L8,_known.Bytes); _knownTexture = ImageTexture.CreateFromImage(_knownImage); material.SetShaderParameter("explored",_knownTexture);
         material.SetShaderParameter("map_size",new Vector2(_width*SimWorld.VisionCellMm/1000f,_height*SimWorld.VisionCellMm/1000f));
         SetHaze(DefaultHaze,DefaultStrength);
         Node = new MeshInstance3D { Name = "FogOfWar",Mesh = new QuadMesh { Size = new(2,2) },MaterialOverride = material,
@@ -89,12 +97,21 @@ public sealed class FogOverlay
             if (jump) _teams = [.. teams];
             _updates = world.VisionUpdates;
             _fade.Retarget(teams.Count == 1 ? world.Vision(teams[0]).Visible : Together(world,teams));
+            if (world.Shroud || _shroud) { _shroud = world.Shroud; world.Explored(teams.Count == 1 ? teams[0] : -1,_explored); _known.Retarget(_explored); }
+        }
+        if (!_known.Settled || _shroud && jump)
+        {
+            _known.Step(jump ? 1 : Math.Min(1,delta/FadeSeconds));
+            _knownImage.SetData(_width,_height,false,Image.Format.L8,_known.Bytes); _knownTexture.Update(_knownImage);
         }
         if (_fade.Settled && !jump) return;
         _fade.Step(jump ? 1 : Math.Min(1,delta/FadeSeconds));
         _image.SetData(_width,_height,false,Image.Format.L8,_fade.Bytes);
         _texture.Update(_image);
     }
+
+    /// <summary>The share of a cell out of the shroud, 0 (hidden) to 1; for smokes.</summary>
+    public float ShownKnown(int x,int z) => _known.Shown[Math.Clamp(z/SimWorld.VisionCellMm,0,_height-1)*_width+Math.Clamp(x/SimWorld.VisionCellMm,0,_width-1)];
 
     private byte[]? _together;
 

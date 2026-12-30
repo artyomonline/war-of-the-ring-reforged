@@ -9,7 +9,8 @@ using Reforged.Presentation;
 /// and the seed that draws its random places of power and bots, new for every Start. Build-147: the Sandbox setup
 /// screen's choices, instant building and the training dummies (both on otherwise).</summary>
 public sealed record SkirmishSetup(string Cache,string Map,int Human,string[] Bots,int[] Closed,int Speed,int Seed = 0,string[]? Factions = null,
-    bool SandboxInstantBuild = true,bool SandboxTrainingDummies = true,bool FogOfWar = true);
+    bool SandboxInstantBuild = true,bool SandboxTrainingDummies = true,bool FogOfWar = true,int Difficulty = 1,bool CampAlarm = true,
+    int[]? People = null,int[]? Teams = null,int[]? Colors = null,string[]? Names = null);
 
 /// <summary>The setup screens. Skirmish, a lobby in the manner of Warcraft III and StarCraft II: every multiplayer map
 /// with its player count and a preview of its start positions, one row per start position (you, a bot personality or
@@ -49,7 +50,7 @@ public partial class SetupScreen : Control
 
     private const int Slots = 8,You = 0,Closed = 1,FirstBot = 2;
     private static readonly Vector2 ScreenSize = new(1024,768);
-    private static readonly Color Gold = new("d8b574"),Ink = new("efe4c8"),Dim = new("b9ab86"),Edge = new("6f6040"),Rule = new(.85f,.7f,.4f,.28f),
+    internal static readonly Color Gold = new("d8b574"),Ink = new("efe4c8"),Dim = new("b9ab86"),Edge = new("6f6040"),Rule = new(.85f,.7f,.4f,.28f),
         Shadow = new(0,0,0,.8f),Highlight = new("f7d16a");
     private readonly List<MapEntry> _maps = [];
     private readonly Dictionary<string,Button> _mapButtons = [];
@@ -456,7 +457,7 @@ public partial class SetupScreen : Control
     /// <summary>The install's multiplayer maps and the Sandbox, previewed from the install (build-210), sorted by player
     /// count, then title. Build-217: only the install's; nothing imported is listed or read. A map the install cannot
     /// preview is listed as unavailable.</summary>
-    private static List<MapEntry> FindMaps()
+    internal static List<MapEntry> FindMaps()
     {
         var previews = InstallMaps?.Invoke() ?? new Dictionary<string,Reforged.Install.MapPreview?>();
         var stems = new SortedSet<string>(previews.Keys,StringComparer.OrdinalIgnoreCase) { SandboxStem };
@@ -504,7 +505,7 @@ public partial class SetupScreen : Control
 
     /// <summary>The map's walkable ground shaded by height, north up like the in-game minimap, from the install's
     /// preview (build-210).</summary>
-    private static ImageTexture? Terrain(MapEntry map)
+    internal static ImageTexture? Terrain(MapEntry map)
     {
         string cache = map.Cache!;
         if (map.Preview is not { } preview) return null;
@@ -524,10 +525,10 @@ public partial class SetupScreen : Control
         catch (Exception error) when (error is JsonException or IOException or FormatException or KeyNotFoundException) { GD.PushWarning($"No preview for {cache}: {error.Message}"); return null; }
     }
 
-    private static Label Caption(string text,int size,Color color) => Caption(text,size,color,false);
+    internal static Label Caption(string text,int size,Color color) => Caption(text,size,color,false);
 
     /// <summary>A label; an engraved one (titles and headers) casts the original's dark shadow.</summary>
-    private static Label Caption(string text,int size,Color color,bool engraved)
+    internal static Label Caption(string text,int size,Color color,bool engraved)
     {
         var label = new Label { Text = text,MouseFilter = MouseFilterEnum.Ignore,VerticalAlignment = VerticalAlignment.Center };
         label.AddThemeFontSizeOverride("font_size",size); label.AddThemeColorOverride("font_color",color);
@@ -537,15 +538,15 @@ public partial class SetupScreen : Control
         return label;
     }
 
-    private static StyleBoxFlat Box(Color fill,Color edge,int border = 1) => new() { BgColor = fill,BorderColor = edge,
+    internal static StyleBoxFlat Box(Color fill,Color edge,int border = 1) => new() { BgColor = fill,BorderColor = edge,
         BorderWidthLeft = border,BorderWidthRight = border,BorderWidthTop = border,BorderWidthBottom = border,ContentMarginLeft = 8,ContentMarginRight = 8 };
 
     /// <summary>An original gold-edged box (control_yellowbox_*), stretched by its edges; the flat stand-in otherwise.</summary>
-    private static StyleBox ArtBox(string name,StyleBox fallback,float marginX = 8)
+    internal static StyleBox ArtBox(string name,StyleBox fallback,float marginX = 8)
         => FrontEndArt.Shared.Art(name) is { } texture ? new StyleBoxTexture { Texture = texture,TextureMarginLeft = 5,TextureMarginRight = 5,
             TextureMarginTop = 5,TextureMarginBottom = 5,ContentMarginLeft = marginX,ContentMarginRight = marginX,ContentMarginTop = 1,ContentMarginBottom = 1 } : fallback;
 
-    private static void StyleListItem(Button button,bool enabled)
+    internal static void StyleListItem(Button button,bool enabled)
     {
         button.AddThemeStyleboxOverride("normal",Box(new Color(0,0,0,0),new Color(0,0,0,0),0));
         button.AddThemeStyleboxOverride("hover",Box(new Color(1,.9f,.5f,.08f),new Color(0,0,0,0),0));
@@ -557,7 +558,7 @@ public partial class SetupScreen : Control
     }
 
     /// <summary>A drop-down as the original's: a black box with a gold edge and the gold arrow button at its end.</summary>
-    private static void StyleDropDown(Button choice,PopupMenu popup)
+    internal static void StyleDropDown(Button choice,PopupMenu popup)
     {
         var normal = ArtBox("control_yellowbox_long",Box(new Color(0,0,0,.7f),Edge));
         choice.AddThemeStyleboxOverride("normal",normal);
@@ -578,7 +579,7 @@ public partial class SetupScreen : Control
         if (FrontEndArt.Shared.Art("control_checkbox_empty") is { } empty) popup.AddThemeIconOverride("unchecked",empty);
     }
 
-    private static Button ActionButton(string text)
+    internal static Button ActionButton(string text)
     {
         var button = new Button { Text = text,FocusMode = FocusModeEnum.None };
         button.AddThemeStyleboxOverride("normal",ArtBox("control_yellowbox_regular",Box(new Color(.1f,.08f,.04f),Gold,2)));
@@ -593,7 +594,7 @@ public partial class SetupScreen : Control
     }
 
     /// <summary>A check box with the original gold check (control_checkbox_*).</summary>
-    private static CheckBox Check(string text,string tooltip)
+    internal static CheckBox Check(string text,string tooltip)
     {
         var box = new CheckBox { Text = text,TooltipText = tooltip,FocusMode = FocusModeEnum.None };
         box.AddThemeFontSizeOverride("font_size",15);

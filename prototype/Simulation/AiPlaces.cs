@@ -55,7 +55,7 @@ public sealed partial class SimWorld
             return home;
         }
         // Every enemy in the zone, workers too, keeps the place from changing hands: each idle member attacks the nearest one.
-        var inside = ActiveUnits.Where(u => u.Present && u.Team >= 0 && u.Team != ai.Team && CanSeeUnit(ai.Team,u)
+        var inside = ActiveUnits.Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,ai.Team) && CanSeeUnit(ai.Team,u)
             && DistanceSquared(u.X,u.Z,place.X,place.Z) <= (long)place.RadiusMm*place.RadiusMm).ToArray();
         foreach (var member in squad.Where(AiIdle))
         {
@@ -83,7 +83,7 @@ public sealed partial class SimWorld
         var lead = squad.OrderByDescending(u => Nav(u).CanStand(u.Node)).ThenBy(u => u.Id).First();
         var towers = AiKnownSites(ai).Where(s => s.Complete && SiteDefense(s) != null).ToArray();
         var ranked = new List<(long Score,PlaceOfPower Place)>();
-        foreach (var place in PlacesOfPower.Where(p => p.Owner != ai.Team))
+        foreach (var place in PlacesOfPower.Where(p => Mission != null ? p.Owner != ai.Team : p.Owner < 0 || Enemies(p.Owner,ai.Team)))
         {
             if (towers.Any(t => SiteDefense(t)!.RangeMm+3000L is var reach && DistanceSquared(t.X,t.Z,place.X,place.Z) <= reach*reach)) continue;
             int guards = AiSoldiersNear(ai,[(place.X,place.Z)],AiDefenseRadiusMm);
@@ -110,7 +110,7 @@ public sealed partial class SimWorld
         foreach (var place in PlacesOfPower.Where(p => p.Owner == ai.Team && CanUsePlacePower(ai.Team,p.Id,out _)))
         {
             var power = PlacePowers[place.Type];
-            var target = ActiveUnits.Where(u => u.Present && u.Team >= 0 && u.Team != ai.Team
+            var target = ActiveUnits.Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,ai.Team)
                 && CanSeeUnit(ai.Team,u)
                 && (power.Kind != "Willow" || u.WillowUntil <= Tick)
                 && (power.RangeMm <= 0 || DistanceSquared(place.X,place.Z,u.X,u.Z) <= (long)power.RangeMm*power.RangeMm)

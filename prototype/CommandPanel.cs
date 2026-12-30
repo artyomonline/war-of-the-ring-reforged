@@ -12,6 +12,10 @@ public partial class CommandPanel : Control
     public event Action<OrderKind>? CommandChosen;
     public event Action<int>? GroupChosen;
     public event Action<int,bool,bool>? UnitChosen;
+    /// <summary>A double-click on a card: that one unit alone.</summary>
+    public event Action<int>? UnitSingled;
+    /// <summary>The left button went down on a unit's card (and may stay down).</summary>
+    public event Action<int>? UnitHeld;
     public event Action<Vector2>? MapChosen;
     public event Action<Vector2,bool,bool>? MapOrdered;
     public event Action? MenuChosen;
@@ -22,7 +26,6 @@ public partial class CommandPanel : Control
     private readonly TextureRect[] _abilityOverlays = new TextureRect[4];
     private readonly Label[] _abilityLabels = new Label[4];
     private readonly Label[] _abilityHotkeys = new Label[4];
-    private readonly ColorRect[] _abilityRecharge = new ColorRect[4];
     private readonly Dictionary<OrderKind,Button> _buttons = [];
     private readonly Dictionary<int,(Button Button,ColorRect Health)> _portraits = [];
     private readonly Dictionary<string,Texture2D> _art = [];
@@ -67,9 +70,11 @@ public partial class CommandPanel : Control
     public const string GridKeys = "QWERASDFZXCV";
     public const int BackSlot = 11;
     public static int GridSlot(Key physical) => physical is >= Key.A and <= Key.Z ? GridKeys.IndexOf((char)(long)physical) : -1;
+    /// <summary>The letters on the buttons, so that a setting can hide them all.</summary>
+    public const string KeyLabels = "button_keys";
     private static void AddHotkey(Button button,string key)
     {
-        var label = Text(key,new(35,34),new(16,18),13); label.HorizontalAlignment = HorizontalAlignment.Right; button.AddChild(label);
+        var label = Text(key,new(35,34),new(16,18),13); label.HorizontalAlignment = HorizontalAlignment.Right; label.AddToGroup(KeyLabels); button.AddChild(label);
     }
 
     private string _notice = "";
@@ -149,7 +154,7 @@ public partial class CommandPanel : Control
         for (int slot = 0; slot < 10; slot++)
         {
             int group = slot;
-            var button = new Button { Position = new(265+slot*50,33),Size = new(45,22),Text = slot == 9 ? "0" : (slot+1).ToString(),FocusMode = FocusModeEnum.None,ToggleMode = true };
+            var button = new Button { Position = new((slot < 5 ? 265 : 390)+slot*38,33),Size = new(36,22),Text = slot == 9 ? "0" : (slot+1).ToString(),FocusMode = FocusModeEnum.None,ToggleMode = true };
             AtlasButton(button); button.Pressed += () => GroupChosen?.Invoke(group); _groups[slot] = button; _content.AddChild(button);
         }
         for (int index = 0; index < Commands.Length; index++)
@@ -158,7 +163,7 @@ public partial class CommandPanel : Control
             var button = new Button { Name = command.Kind.ToString(),Position = new(788+index*56,146),Size = new(54,54),
                 TooltipText = CommandTooltip(index),FocusMode = FocusModeEnum.None,ToggleMode = true,Disabled = true,ExpandIcon = true };
             Skin(button); button.Pressed += () => CommandChosen?.Invoke(command.Kind);
-            var key = Text(command.Key,new(35,34),new(16,18),13); key.HorizontalAlignment = HorizontalAlignment.Right; button.AddChild(key);
+            var key = Text(command.Key,new(35,34),new(16,18),13); key.AddToGroup(KeyLabels); key.HorizontalAlignment = HorizontalAlignment.Right; button.AddChild(key);
             _buttons.Add(command.Kind,button); _content.AddChild(button);
         }
         for (int slot = 0; slot < 4; slot++)
@@ -167,14 +172,13 @@ public partial class CommandPanel : Control
             var button = new Button { Position = new(788+slot*56,34),Size = new(54,54),FocusMode = FocusModeEnum.None,
                 ExpandIcon = true,ToggleMode = true,Visible = false };
             Skin(button); button.Pressed += () => AbilityChosen?.Invoke(chosen); _content.AddChild(button);
-            var recharge = new ColorRect { Color = new Color(0,0,0,.6f),Size = new(54,0),MouseFilter = MouseFilterEnum.Ignore };
-            button.AddChild(recharge);
             var overlay = new TextureRect { Size = button.Size,ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                 StretchMode = TextureRect.StretchModeEnum.Scale,MouseFilter = MouseFilterEnum.Ignore };
+            _abilitySweeps[slot] = new RechargeSweep { Position = new(2,2),Size = button.Size-new Vector2(4,4) }; button.AddChild(_abilitySweeps[slot]);
             button.AddChild(overlay); _abilityOverlays[slot] = overlay;
             var label = Text("",new(0,16),new(54,22),15); label.HorizontalAlignment = HorizontalAlignment.Center; button.AddChild(label);
-            var key = Text("",new(35,34),new(16,18),13); key.HorizontalAlignment = HorizontalAlignment.Right; button.AddChild(key);
-            _abilities[slot] = button; _abilityLabels[slot] = label; _abilityRecharge[slot] = recharge;
+            var key = Text("",new(35,34),new(16,18),13); key.AddToGroup(KeyLabels); key.HorizontalAlignment = HorizontalAlignment.Right; button.AddChild(key);
+            _abilities[slot] = button; _abilityLabels[slot] = label;
             _abilityHotkeys[slot] = key;
         }
         CreateConstructionButtons();
@@ -231,7 +235,7 @@ public partial class CommandPanel : Control
     }
     public void SetResources(int population,int capacity,int food,int ore,int fate = 0,string? fateTip = null)
     {
-        _populationText.Text = $"{population}/{capacity}"; _foodText.Text = food.ToString(); _oreText.Text = ore.ToString(); _fateText.Text = fate.ToString();
+        _populationText.Text = $"{population}/{capacity}"; _foodText.Text = food.ToString(); _oreText.Text = ore.ToString(); _fateText.Text = fate.ToString(); ShowStars(_fateButton.Visible ? fate : 0);
         if (fateTip != null && _fateButton.TooltipText != fateTip) _fateText.TooltipText = _fateIcon.TooltipText = _fateButton.TooltipText = fateTip;
     }
     public string FateReadout => _fateText.Text;
@@ -278,14 +282,20 @@ public partial class CommandPanel : Control
         button.AddThemeColorOverride("font_focus_color",new Color("fff3cb"));
     }
 
+    /// <summary>Where a unit's card stands on the screen now, for the tests.</summary>
+    public Vector2? CardAt(int unit) => _singlePortrait.IsVisibleInTree() && _detailUnit == unit ? _singlePortrait.GetGlobalRect().GetCenter() : _portraits.TryGetValue(unit,out var card) && card.Button.IsVisibleInTree() ? card.Button.GetGlobalRect().GetCenter() : null;
+    /// <summary>A right-click on a unit's card: the target of the power being aimed.</summary>
+    public event Action<int>? UnitAimed;
+    private readonly RechargeSweep[] _abilitySweeps = new RechargeSweep[4];
     private void WirePortrait(Button button,Func<int> id)
     {
         // Mouse modifiers and double-click belong to the actual click event.
         // Suppress Button's ordinary press path to avoid selecting twice.
         button.GuiInput += input => {
+            if (input is InputEventMouseButton { ButtonIndex: MouseButton.Right,Pressed: true }) { UnitAimed?.Invoke(id()); button.AcceptEvent(); return; }
             if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left,Pressed: true } mouse) return;
-            UnitChosen?.Invoke(id(),mouse.ShiftPressed,mouse.CtrlPressed || mouse.DoubleClick);
-            button.AcceptEvent();
+            if (mouse.DoubleClick && !mouse.CtrlPressed && !mouse.ShiftPressed) UnitSingled?.Invoke(id()); else UnitChosen?.Invoke(id(),mouse.ShiftPressed,mouse.CtrlPressed);
+            UnitHeld?.Invoke(id()); button.AcceptEvent();
         };
     }
 
@@ -361,14 +371,19 @@ public partial class CommandPanel : Control
 
     /// <summary>Neutral objects on the minimap with their original marker art, positioned in map millimetres.</summary>
     public void SetMinimapMarkers(IEnumerable<(string Type,float X,float Z)> markers)
-        => _map.SetMarkers(markers.Select(m => (Icon: BattleMinimap.MarkerIcon(m.Type) is { } icon ? _art.GetValueOrDefault(icon) : null,m.X,m.Z))
+    {
+        _map.PlaceIcon = _art.GetValueOrDefault("console_minimap_place_of_power");
+        _map.SetMarkers(markers.Select(m => (Icon: BattleMinimap.MarkerIcon(m.Type) is { } icon ? _art.GetValueOrDefault(icon) : null,m.X,m.Z))
             .Where(m => m.Icon != null).Select(m => (m.Icon!,m.X,m.Z)));
+    }
     public void SetMinimapView(Vector2[] corners) => _map.View = corners;
     public BattleMinimap Minimap => _map;
     /// <summary>Build-150: whose sight the minimap shows (fog of war), when not the player's own; -1 shows everything.</summary>
     public int? SightTeam { get; set; }
     /// <summary>Build-151: whose sight together keeps the minimap's terrain in colour; null for the sight team's alone.</summary>
     public int[]? HazeTeams { get; set; }
+    public void SetMapPicture(Image picture) => _map.SetPicture(picture);
+    public void SetMissionPins(IEnumerable<Vector2> pins) { _map.Pins = [.. pins]; _map.QueueRedraw(); }
     public Texture2D? Art(string name) => _art.GetValueOrDefault(name);
 
     public static string OrderName(OrderKind kind) => kind switch { OrderKind.AttackMove => "Attack-move",OrderKind.HoldGround => "Hold Position",OrderKind.ForceAttack => "Force Attack",OrderKind.ToggleWalkRun => "Walk / Run",OrderKind.UseAbility => "Greater Kingsfoil",OrderKind.PlaceBuilding => "Build",OrderKind.ApproachStructure => "Move to building",OrderKind.ReturnCargo => "Return resources",_ => kind.ToString() };
@@ -383,13 +398,18 @@ public partial class CommandPanel : Control
         "UNIT_G_HERO_GIMLI" => "Portrait_G_Gimli","UNIT_G_HERO_LEGOLAS" => "Portrait_G_Legolas","UNIT_G_HERO_GANDALF" => "Portrait_G_Gandalf",
         // Build-133, the Evil side.
         "UNIT_E_GOBLIN_SLAVE" => "Portrait_E_Goblin_Slave","UNIT_E_GOBLIN_SPEARMAN" => "Portrait_E_Goblin_Spearman","UNIT_E_GOBLIN_SLAVE_MASTER" => "Portrait_E_Slave_Master",
-        "UNIT_E_ORC_SLASHER" => "Portrait_E_Orc_Slasher","UNIT_E_ORC_BOWMAN" => "Portrait_E_Orc_Bowman","UNIT_E_WARG_RIDER" => "Portrait_E_Warg_Rider",
+        "UNIT_E_ORC_SLASHER" or "UNIT_E_ORC_CAPTAIN" => "Portrait_E_Orc_Slasher","UNIT_G_DWARVEN_WORKER" => "Portrait_G_Dwarven_Worker","UNIT_G_ELVEN_WORKER" => "Portrait_G_Elven_Worker","UNIT_G_HERO_BOROMIR" => "Portrait_G_Boromir","UNIT_G_HERO_FARAMIR" => "Portrait_G_Faramir",
+        "UNIT_G_HERO_MERRY" => "Portrait_G_Merry","UNIT_G_HERO_PIPPIN" => "Portrait_G_Pippin","UNIT_G_HERO_SAMWISE" => "Portrait_G_Samwise","UNIT_G_HERO_AELFRIC" => "Portrait_G_Aelfric","UNIT_G_HERO_THEODRED" => "Portrait_G_Theodred",
+        "UNIT_G_HERO_GANDALF_WHITE" => "Portrait_G_Gandalf_the_White","UNIT_G_HERO_ERKENBRAND" => "Portrait_G_Erkenbrand","UNIT_G_HERO_THEODEN" => "Portrait_G_Theoden","UNIT_G_ROHAN_ARCHER" => "Portrait_G_Human_Archer","UNIT_HORSE" => "Portrait_G_Horse",
+        "UNIT_E_DGD_TROLL_BOSS" => "Portrait_E_Troll_Bonecleaver","UNIT_E_CORRUPTED_SOUL" => "Portrait_E_Corrupted_Soul","UNIT_E_HERO_CAMEL" => "Portrait_E_Nazgul_King","UNIT_E_ORC_BOMBER" => "Portrait_E_Grishnakh","UNIT_BATTERING_RAM" => "Object_Battering_Ram_Bordered","UNIT_E_ORC_BOWMAN" => "Portrait_E_Orc_Bowman","UNIT_E_WARG_RIDER" => "Portrait_E_Warg_Rider",
         "UNIT_E_GIANT_SPIDER" => "Portrait_E_Giant_Spider","UNIT_E_WRAITH" => "Portrait_E_Wraith","UNIT_E_HARADRIM_ASSASSIN" => "Portrait_E_Haradrim_Assassin",
         "UNIT_E_TROLL_STONEHURLER" => "Portrait_E_Troll_Stonehurler","UNIT_E_TROLL_BONECLEAVER" => "Portrait_E_Troll_Bonecleaver","UNIT_E_HERO_GOLLUM" => "Portrait_E_Gollum",
         "UNIT_E_HERO_NAZGUL_KING" => "Portrait_E_Nazgul_King","UNIT_E_HERO_QAMARA" => "Portrait_E_Qamara","UNIT_E_HERO_GRISHNAKH" => "Portrait_E_Grishnakh","UNIT_E_HERO_SARUMAN" => "Portrait_E_Saruman",
         "UNIT_G_GIANT_ENT" => "Global_Spell_G_Giant_Ent_Bordered","UNIT_E_HERO_BALROG" => "Global_Spell_E_Balrog_Bordered","UNIT_E_BONUS_BLACK_RIDER" => "Portrait_E_Black_Rider",
         _ => "Portrait_E_Uruk_Hai" };
 
+    private readonly Dictionary<int,(Panel Frame,string Kind)> _frames = [];
+    private readonly Dictionary<int,ColorRect> _cardBacks = [];
     private int _describedTick = -1,_describedTeam;
     private string _describedKey = "";
     private SimWorld? _describedWorld;
@@ -409,10 +429,10 @@ public partial class CommandPanel : Control
         _idleWorker.Disabled = !idleWorkerAvailable;
         _idleWorker.SelfModulate = idleWorkerAvailable ? Colors.White : new Color(.5f,.5f,.5f);
         RefreshAbilities(units,pending,tick,pendingAbilitySlot);
-        _single.Visible = single; _rosterScroll.Visible = !single;
+        _single.Visible = single && !BuildPanel; _rosterScroll.Visible = !single && !BuildPanel;
         _title.Position = single ? new(335,59) : new(265,59); _title.Size = single ? new(435,22) : new(505,22);
         // Debug tools can show a single unit's order beside its portrait. Portrait tooltips always carry the full readout.
-        _title.Text = single ? name(units[0].Id) : "";
+        _title.Text = single && !BuildPanel ? name(units[0].Id) : "";
         string key = string.Join(',',units.Select(u => u.Id));
         // Build-159: what the console says about the selected units comes from the world, which only changes on a
         // tick while the game runs: the same tick and selection need no new text. Paused, the console can change it.
@@ -440,19 +460,31 @@ public partial class CommandPanel : Control
             bool sameArmy = units.Count > 1 && units.All(u => _portraits.ContainsKey(u.Id));
             if (!sameArmy) _rosterScroll.ScrollVertical = 0;
             _rosterKey = key;
-            foreach (Node child in _roster.GetChildren()) { _roster.RemoveChild(child); child.QueueFree(); } _portraits.Clear();
+            foreach (Node child in _roster.GetChildren()) { _roster.RemoveChild(child); child.QueueFree(); } _portraits.Clear(); _frames.Clear(); _cardBacks.Clear();
             for (int index = 0; index < units.Count; index++)
             {
                 var unit = units[index]; int id = unit.Id;
-                var portrait = new Button { Position = new(index%10*50,index/10*53),Size = new(46,46),ExpandIcon = true,
+                var portrait = new Button { Position = new(index%10*50+2,index/10*53+3),Size = new(46,46),PivotOffset = new(23,46),ExpandIcon = true,
                     FocusMode = FocusModeEnum.None,Icon = _art.GetValueOrDefault(PortraitName(unit.Definition.Name)) };
                 Skin(portrait); WirePortrait(portrait,() => id); _roster.AddChild(portrait);
-                var empty = new ColorRect { Position = portrait.Position+new Vector2(0,46),Size = new(46,4),Color = new Color("282418"),MouseFilter = MouseFilterEnum.Ignore };
+                // The kinds out of focus stand in green frames, as in the original.
+                var frame = new Panel { Size = new(46,46),MouseFilter = MouseFilterEnum.Ignore,Visible = false }; frame.AddThemeStyleboxOverride("panel",new StyleBoxFlat { DrawCenter = false,BorderColor = new Color("3f9a3a"),BorderWidthLeft = 2,BorderWidthRight = 2,BorderWidthTop = 2,BorderWidthBottom = 2 }); portrait.AddChild(frame); _frames[id] = (frame,unit.Definition.Name);
+                var empty = new ColorRect { Position = portrait.Position+new Vector2(0,46),Size = new(46,4),PivotOffset = new(23,0),Color = new Color("282418"),MouseFilter = MouseFilterEnum.Ignore };
                 _roster.AddChild(empty);
-                var bar = new ColorRect { Position = empty.Position,Size = new(46,4),Color = new Color("69ae63"),MouseFilter = MouseFilterEnum.Ignore };
-                _roster.AddChild(bar); _portraits[id] = (portrait,bar);
+                var bar = new ColorRect { Position = empty.Position,Size = new(46,4),PivotOffset = new(23,0),Color = new Color("69ae63"),MouseFilter = MouseFilterEnum.Ignore };
+                _roster.AddChild(bar); _portraits[id] = (portrait,bar); _cardBacks[id] = empty;
             }
-            _roster.CustomMinimumSize = new(496,Math.Max(0,((units.Count+9)/10)*53-3));
+            _roster.CustomMinimumSize = new(496,Math.Max(0,((units.Count+9)/10)*53+1));
+        }
+        if (units.Count > 0)
+        {
+            string focus = FocusKind is { } chosen && units.Any(u => u.Definition.Name == chosen) ? chosen : (AbilitySource(units,PlayerTeam) ?? units[0]).Definition.Name; bool mixed = units.Any(u => u.Definition.Name != focus);
+            // The kind in focus stands a little larger than the rest, so it is seen at a glance whose abilities the grid holds.
+            foreach (var (id,(frame,kind)) in _frames)
+            {
+                bool aside = mixed && kind != focus; frame.Visible = aside; float size = !mixed ? 1 : aside ? .88f : 1.06f; var card = _portraits[id];
+                card.Button.Scale = new(size,size); card.Health.Scale = _cardBacks[id].Scale = new(size,1);
+            }
         }
         if (fresh) foreach (var unit in units)
         {
@@ -498,15 +530,15 @@ public partial class CommandPanel : Control
         }
         foreach (var (kind,button) in _buttons)
         {
-            button.Visible = controllable && !BuildMenuOpen;
+            button.Visible = controllable;
             button.Disabled = !controllable;
             button.SetPressedNoSignal(controllable && (PanelCommand(pending) == kind || (pending == null && units.All(u => PanelCommand(u.Order) == kind))));
         }
-        foreach (var group in _groups) group.Visible = !observing;
+        foreach (var group in _groups) group.Visible = false; // The original's console has none; the keys (Ctrl+digit, digit) stay.
         if (groups != null) for (int slot = 0; slot < 10; slot++)
         {
             string number = slot == 9 ? "0" : (slot+1).ToString(); _groups[slot].Text = number+(groups[slot].Length > 0 ? $"·{groups[slot].Length}" : "");
-            _groups[slot].SetPressedNoSignal(available && groups[slot].SequenceEqual(units.Select(u => u.Id)));
+            _groups[slot].SetPressedNoSignal(available && groups[slot].Order().SequenceEqual(units.Select(u => u.Id).Order()));
             _groups[slot].TooltipText = $"Group {number}: {groups[slot].Length} units";
         }
         // Only refusals and the pause show above the console (build-67 dropped the targeting how-tos).
@@ -537,13 +569,23 @@ public partial class CommandPanel : Control
         ApplyCursor(null);
     }
 
-    public void UpdateCursor(OrderKind? pending,bool? validAbilityTarget = null,bool overInterface = false,string? abilityCursor = null)
+    /// <summary>Mac fork: the original's cursor of that name for the shown side, taken from the install when first asked for.</summary>
+    private string? NamedCursor(string? name)
+    {
+        if (name == null) return null; string key = $"cursor_{(EvilSkin ? 'e' : 'g')}_{name}"; if (_art.ContainsKey(key)) return key;
+        if (!_askedCursors.Add(key)) return null; var (texture,hotspot) = InstallArt.Cursor(name,EvilSkin); if (texture == null) return null;
+        _art[key] = texture; _cursorHotspots[key] = hotspot; return key;
+    }
+    private readonly HashSet<string> _askedCursors = [];
+
+    public void UpdateCursor(OrderKind? pending,bool? validAbilityTarget = null,bool overInterface = false,string? abilityCursor = null,string? hover = null)
     {
         string? cursor = overInterface ? null : pending switch {
             OrderKind.UseAbility or OrderKind.UseGlobalPower or OrderKind.UsePlacePower => validAbilityTarget == false ? "cursor_g_negative"
                 : abilityCursor != null && _art.ContainsKey(abilityCursor) ? abilityCursor : "cursor_g_greater_kingsfoil",
             OrderKind.Move => "cursor_g_move",OrderKind.Guard => "cursor_g_guard",OrderKind.Patrol => "cursor_g_patrol",
-            OrderKind.AttackMove => "cursor_g_attack_move",OrderKind.Attack or OrderKind.ForceAttack => "cursor_g_force_attack",_ => null };
+            OrderKind.AttackMove => "cursor_g_attack_move",OrderKind.Attack or OrderKind.ForceAttack => "cursor_g_force_attack",_ => NamedCursor(hover) };
+        if (EvilSkin && cursor != null && cursor.StartsWith("cursor_g_")) cursor = NamedCursor(cursor[9..]) ?? cursor;
         ApplyCursor(cursor);
     }
 
@@ -596,15 +638,31 @@ public partial class CommandPanel : Control
     }
     public Button ButtonFor(OrderKind kind) => _buttons[kind];
     public Button AbilityButton(int slot) => _abilities[slot];
+    /// <summary>The ability whose button the pointer is on.</summary>
+    public int? HoveredAbility { get { if (HoverProof is { } proof) return proof; for (int i = 0; i < _abilities.Length; i++) if (_abilities[i] is { } b && b.IsVisibleInTree() && b.IsHovered()) return i; return null; } }
+    public int? HoverProof { get; set; }
     public Texture2D? AbilityOverlay(int slot) => _abilityOverlays[slot].Texture;
     public string AbilityLabel(int slot) => _abilityLabels[slot].Text;
     public string DisplayedTitle => _title.Text;
     public Color SingleHealthColor => _singleHealth.Color;
     public Label AbilityHotkey(int slot) => _abilityHotkeys[slot];
 
-    public static SimUnit? AbilitySource(IEnumerable<SimUnit> units,int team)
-        => units.All(u => u.Team == team) ? units.OrderByDescending(u => u.Definition.Hero).ThenBy(u => u.Id)
-            .FirstOrDefault(u => u.Definition.Abilities?.Length > 0) : null;
+    /// <summary>The kind in focus within the squad: its abilities fill the grid (the original's focus group). Null: the strongest that has any.</summary>
+    public string? FocusKind { get; set; }
+    public SimUnit? AbilitySource(IEnumerable<SimUnit> units,int team)
+    {
+        var all = units as IReadOnlyCollection<SimUnit> ?? [.. units]; if (!all.All(u => u.Team == team)) return null;
+        if (FocusKind is { } kind && all.Any(u => u.Definition.Name == kind))
+            // Of several, one whose ability is ready: a squad's second healer heals while the first recovers.
+            return all.Where(u => u.Definition.Name == kind && u.Definition.Abilities?.Length > 0).OrderBy(u => u.Casting).ThenBy(u => u.AbilityReadyAt.DefaultIfEmpty(0).Max() > _describedTick ? u.AbilityReadyAt.Max() : 0).ThenBy(u => u.Id).FirstOrDefault();
+        return all.Where(u => u.Definition.Abilities?.Length > 0).OrderByDescending(u => u.Definition.Hero).ThenByDescending(Might).ThenBy(u => u.Id).FirstOrDefault();
+    }
+    /// <summary>How the squad's cards stand: heroes first, then from the strongest kind to the weakest.</summary>
+    public static long Might(SimUnit unit) => (long)unit.Definition.MaxHealth*Math.Max(1,unit.Definition.DpsMilli);
+    public static IEnumerable<SimUnit> InRank(IEnumerable<SimUnit> units) => units.OrderByDescending(u => u.Definition.Hero).ThenByDescending(Might).ThenBy(u => u.Definition.Name,StringComparer.Ordinal).ThenBy(u => u.Id);
+
+    private readonly Dictionary<string,Texture2D?> _darkIcons = [];
+    private Texture2D? Dark(string icon) => _darkIcons.TryGetValue(icon,out var known) ? known : _darkIcons[icon] = RechargeSweep.DarkOf(icon);
 
     private void RefreshAbilities(IReadOnlyList<SimUnit> units,OrderKind? pending,int tick,int pendingSlot)
     {
@@ -614,7 +672,8 @@ public partial class CommandPanel : Control
         for (int slot = 0; slot < 4; slot++)
         {
             var button = _abilities[slot]; var ability = hero?.Ability(slot);
-            button.Visible = ability != null && !BuildMenuOpen;
+            button.Visible = ability != null && (_world?.Mission?.DisabledGear.Contains(ability.Id) != true || hero!.AbilityPurchased(ability) && ability.Purchasable)
+                && !(ability.RequiredTechnique is { } lesson && hero!.Team == PlayerTeam && !hero.AbilityEnabled(ability) && _world?.NeverLearned(PlayerTeam,lesson) == true);
             if (ability == null) continue;
             int remaining = Math.Max(0,hero!.AbilityReadyAt[slot]-tick);
             string key = "QWER"[slot].ToString();
@@ -630,13 +689,13 @@ public partial class CommandPanel : Control
             button.SetPressedNoSignal(ability.Kind == AbilityKind.Camouflage ? hero.Camouflaged : ability.Kind == AbilityKind.Sneak ? hero.Sneaking : ability.Kind == AbilityKind.Ring ? hero.RingActive : !ability.Passive && pending == OrderKind.UseAbility && pendingSlot == slot);
             _abilityOverlays[slot].Texture = purchasing ? purchaseOverlay : button.Disabled ? null : clickableBorder;
             bool purchaseArt = purchasing && purchaseOverlay != null;
-            button.AddThemeColorOverride("icon_disabled_color",purchaseArt || ability.Passive && researched && !unsimulated ? Colors.White : new Color(.35f,.35f,.35f,1));
+            bool sweeps = _abilitySweeps[slot].Show(!purchasing && researched && remaining > 0 ? Dark(ability.Icon) : null,1-remaining/(float)Math.Max(1,Math.Max(remaining,ability.RechargeTicks)));
+            button.AddThemeColorOverride("icon_disabled_color",purchaseArt || sweeps || ability.Passive && researched && !unsimulated ? Colors.White : new Color(.35f,.35f,.35f,1));
             button.AddThemeColorOverride("icon_normal_color",purchasing && !purchaseArt ? new Color(.55f,.55f,.55f,1) : Colors.White);
             _abilityLabels[slot].Text = purchasing && !purchaseArt ? GameText.T("ability.fate_short",ability.PurchaseFateCost)
-                : remaining > 0 && !ability.Passive ? GameText.Number(remaining/20m,"0.0")+GameText.T("tip.seconds_short") : "";
+                : ""; // The original writes no seconds; a hand goes round the picture instead (RechargeSweep).
             _abilityHotkeys[slot].Text = ability.Passive && !purchasing || unsimulated ? "" : key;
             _abilityHotkeys[slot].Position = new(35,purchaseArt ? 2 : 34);
-            _abilityRecharge[slot].Size = new(54,ability.RechargeTicks > 0 ? 54*Math.Clamp(remaining/(float)ability.RechargeTicks,0,1) : 0);
             button.TooltipText = AbilityTooltip(hero,ability,purchasing,key);
         }
     }
@@ -665,13 +724,19 @@ public partial class CommandPanel : Control
     }
     private static OrderKind? PanelCommand(OrderKind? kind) => kind is OrderKind.Attack or OrderKind.AttackMove or OrderKind.ForceAttack ? OrderKind.Attack : kind;
     public Button GroupButton(int slot) => _groups[slot];
+    /// <summary>The unit whose card the pointer is on, or -1.</summary>
+    public int CardUnder(Control? hovered)
+    {
+        if (hovered == null) return -1; if (hovered == _singlePortrait) return _detailUnit;
+        foreach (var (id,card) in _portraits) if (card.Button == hovered) return id; return -1;
+    }
     public Button PortraitButton(int id) => _portraits[id].Button;
     public TextureButton WalkRunButton => _walkRun;
     public TextureButton IdleWorkerButton => _idleWorker;
     public TextureButton MenuButton => _menu;
     public bool CommandsAvailable => _buttons.Values.All(b => !b.Disabled);
     public bool CommandPaletteEmpty => !_buttons.Values.Concat(_abilities).Concat(_constructionButtons).Concat(_trainButtons)
-        .Concat([_buildButton,_advancedBuildButton,_backButton,_cancelConstructionButton,_upgradeButton]).Concat(_researchButtons).Any(b => b.Visible);
+        .Concat([_cancelConstructionButton,_upgradeButton]).Concat(_researchButtons).Any(b => b.Visible);
     public bool HealthCounterCentered => Math.Abs(_singleHealthText.GetRect().GetCenter().Y-_singleHealth.GetRect().GetCenter().Y) < .01f;
     public bool ResourceCountersCentered => new[] {(_populationIcon,_populationText),(_foodIcon,_foodText),(_oreIcon,_oreText)}
         .All(p => Math.Abs(p.Item1.GetRect().GetCenter().Y-p.Item2.GetRect().GetCenter().Y) < .01f) && FateCounterCentered;

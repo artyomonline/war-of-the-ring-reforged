@@ -10,6 +10,8 @@ public partial class HeroBar : Control
 {
     /// <summary>Hero unit id, double click (select and center) and Shift (add to the selection).</summary>
     public event Action<int,bool,bool>? HeroChosen;
+    public event Action<int>? HeroHeld;
+    public event Action<int>? HeroAimed;
     // Source rectangles as fractions of a 1024x768 screen. HERO_PORTRAIT_0..4 stack down from y .2481; the separate SPECIAL slot
     // above them (y .1546) holds a summon (the Evil compendium's captures 13-14 show the Balrog there).
     private const float Left = .9467f,Width = .0474f,Top = .2481f,Step = .0909f,PortraitHeight = .0633f,SpecialTop = .1546f;
@@ -30,8 +32,9 @@ public partial class HeroBar : Control
             foreach (string style in new[] {"normal","hover","pressed","disabled"})
                 portrait.AddThemeStyleboxOverride(style,new StyleBoxFlat { BgColor = new Color(0,0,0,.35f) });
             portrait.GuiInput += input => {
+                if (input is InputEventMouseButton { ButtonIndex: MouseButton.Right,Pressed: true } && _ids[index] >= 0) { HeroAimed?.Invoke(_ids[index]); portrait.AcceptEvent(); return; }
                 if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left,Pressed: true } mouse || _ids[index] < 0) return;
-                HeroChosen?.Invoke(_ids[index],mouse.DoubleClick,mouse.ShiftPressed); portrait.AcceptEvent();
+                int held = _ids[index]; HeroChosen?.Invoke(held,mouse.DoubleClick,mouse.ShiftPressed); HeroHeld?.Invoke(held); portrait.AcceptEvent();
             };
             var frame = new TextureRect { ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,MouseFilter = MouseFilterEnum.Ignore };
             portrait.AddChild(frame);
@@ -45,6 +48,10 @@ public partial class HeroBar : Control
             _slots[slot] = (portrait,frame,bars,health,experience,level);
         }
     }
+
+    /// <summary>The hero whose portrait the pointer is on, or -1.</summary>
+    public Vector2 PortraitCentre(int slot) => _slots[slot].Portrait.GetGlobalRect().GetCenter();
+    public int CardUnder(Control? hovered) { for (int i = 0; i < _slots.Length; i++) if (hovered != null && _slots[i].Portrait == hovered) return _ids[i]; return -1; }
 
     public void LoadArtwork(CommandPanel art)
     {

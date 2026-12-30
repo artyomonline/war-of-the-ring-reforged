@@ -17,7 +17,7 @@ public sealed record SearingEffect(int Source,int Team,AbilityDefinition Ability
 public sealed partial class SimWorld
 {
     public void EnqueueGroundAbility(int team,int unit,int slot,int node,int x,int z)
-        => Commands.Add(new(Tick,_sequence++,team,[unit],node,Kind:OrderKind.UseAbility,AbilitySlot:slot,TargetX:x,TargetZ:z));
+        => Submit(new(Tick,_sequence,team,[unit],node,Kind:OrderKind.UseAbility,AbilitySlot:slot,TargetX:x,TargetZ:z));
 
     public bool ValidGroundAbilityTarget(SimUnit unit,AbilityDefinition ability,int node)
         => unit.Present && (ability.GroundTarget || ability.Kind == AbilityKind.BloodMark) && node >= 0 && node < Navigation.NodeCount
@@ -107,7 +107,7 @@ public sealed partial class SimWorld
                 }
                 AbilityEvents.Add(new(Tick,AbilityEventKind.Dispel,source.Id,unit.Id,ability.Slot));
             }
-            else if (unit.Team >= 0 && unit.Team != source.Team)
+            else if (unit.Team >= 0 && Enemies(unit.Team,source.Team))
             {
                 // Child StackableType 2: replace the same searing spell instead of multiplying its damage.
                 unit.SearingEffects.Clear();

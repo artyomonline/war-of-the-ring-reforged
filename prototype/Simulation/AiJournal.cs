@@ -123,7 +123,7 @@ public sealed partial class SimWorld
             if ((long)Tick-journal.DefenseTick > AiJournalQuietTicks)
             {
                 var buildings = mine.Select(SitePosition).ToArray();
-                var raiders = ActiveUnits.Where(u => u.Present && u.Team >= 0 && u.Team != ai.Team && !IsAiWorker(u) && CanSeeUnit(ai.Team,u)
+                var raiders = ActiveUnits.Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,ai.Team) && !IsAiWorker(u) && CanSeeUnit(ai.Team,u)
                     && buildings.Any(b => DistanceSquared(b.X,b.Z,u.X,u.Z) <= (long)AiDefenseRadiusMm*AiDefenseRadiusMm)).ToArray();
                 var intruder = Units[ai.Intruder];
                 var nearest = mine.OrderBy(s => DistanceSquared(SitePosition(s).X,SitePosition(s).Z,intruder.X,intruder.Z)).ThenBy(s => s.Id).FirstOrDefault();

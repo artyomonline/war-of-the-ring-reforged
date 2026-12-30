@@ -45,7 +45,7 @@ public partial class Main
 
     private void SelectionSpeech()
     {
-        if (_gameMenu.Visible) return;
+        if (_gameMenu.Visible || MissionScene) return;
         foreach (var unit in AudioSelection)
             if (_audio.HasSpeech(unit.Definition.Name,4)) { _audio.Speak(unit.Definition.Name,4); break; }
     }
@@ -58,7 +58,7 @@ public partial class Main
         if (_audioCommands >= commands.Count) return;
         var recent = commands.Skip(_audioCommands).Where(c => c.Team == PlayerTeam && c.Kind != OrderKind.SetHerbsTargeting).ToArray();
         _audioCommands = commands.Count;
-        if (_observing || _gameMenu.Visible) return;
+        if (_observing || _gameMenu.Visible || MissionScene) return;
         foreach (var command in recent.Reverse())
         {
             if (command.Kind is OrderKind.SetRallyPoint or OrderKind.SetRallyResource) _audio.Effect(243);
@@ -70,10 +70,18 @@ public partial class Main
                 .Where(u => u.Team == PlayerTeam && u.Present && _audio.HasSpeech(u.Definition.Name,kind))
                 .OrderByDescending(u => u.Definition.Hero).ThenBy(u => u.Id).FirstOrDefault();
             if (speaker == null) continue;
+            // Clans: an attack with five or more is led by the hero's own call, and four or more of a kind answer it together half a second later (AttackSpeechFXDelay 500 ± 200).
+            if (kind is 0 or 5)
+            {
+                var band = command.Units.Where(id => id >= 0 && id < _world.Units.Count).Select(id => _world.Units[id]).Where(u => u.Team == PlayerTeam && u.Present).ToArray();
+                if (band.Length >= 5 && speaker.Definition.Hero && _audio.HasSpeech(speaker.Definition.Name,15)) kind = 15;
+                if (band.Where(u => !u.Definition.Hero).GroupBy(u => u.Definition.Name).MaxBy(g => g.Count()) is { } most && most.Count() >= 4 && _audio.HasSpeech(most.Key,11)) { _yell = most.First().Id; _yellAt = Time.GetTicksMsec()+300+(ulong)Random.Shared.Next(400); }
+            }
             _audio.Speak(speaker.Definition.Name,kind); break;
         }
     }
 
+    private int _yell = -1; private ulong _yellAt;
     private bool Audible(SimUnit unit) => _world!.CanSeeUnit(ViewTeam,unit)
         && UnitPosition(unit).DistanceSquaredTo(_focus) < 50*50;
 
@@ -89,13 +97,16 @@ public partial class Main
             if (combat.Kind == CombatEventKind.Hit && combat.DamageMilli > 0 && target?.Health > 0 && Audible(target))
                 _audio.Speak(target.Definition.Name,2,UnitPosition(target));
         }
+        if (_yell >= 0 && Time.GetTicksMsec() >= _yellAt) { var one = world.Units[_yell]; _yell = -1; if (one.Present && one.Health > 0) _audio.Speak(one.Definition.Name,11,UnitPosition(one)); }
+        // Who struck the last blow may gloat over it, as often as the original's own chance says.
+        foreach (var hit in world.CombatEvents) if (hit.Kind == CombatEventKind.Hit && hit.Unit >= 0 && hit.Target >= 0 && hit.DamageMilli > 0 && world.Units[hit.Target].Health <= 0 && _audioAlive.GetValueOrDefault(hit.Target) && world.Units[hit.Unit] is { Health: > 0,Present: true } victor && Audible(victor)) _audio.Speak(victor.Definition.Name,8,UnitPosition(victor));
         // Deaths and new arrivals happen on the active roster; settled corpses have nothing left to say.
         foreach (var unit in world.ActiveUnits)
         {
             bool alive = unit.Health > 0;
             if (!alive && _audioAlive.GetValueOrDefault(unit.Id) && Audible(unit)) _audio.Speak(unit.Definition.Name,3,UnitPosition(unit));
             _audioAlive[unit.Id] = alive;
-            if (unit.Id >= _audioKnownUnits && unit.Team == PlayerTeam && unit.Present && !_observing)
+            if (unit.Id >= _audioKnownUnits && unit.Team == PlayerTeam && unit.Present && !_observing && (_mission == null || unit.Hired && !MissionScene))
                 _audio.Speak(unit.Definition.Name,18);
             if (!unit.Present || !world.Workers.TryGetValue(unit.Definition.Name,out var worker) || !Audible(unit)) continue;
             if (unit.GatherPhase == GatherPhase.Mining && world.Tick > unit.GatherPhaseTick

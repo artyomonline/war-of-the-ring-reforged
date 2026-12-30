@@ -317,7 +317,7 @@ public sealed class ModelResolver
             }
             cloths.Add(new Dictionary<string,object?>
             {
-                ["cloth"] = entry, ["joint"] = a.Joint, ["offset"] = a.Offset.Cast<object?>().ToList(), ["shown"] = a.Shown, ["state_mask"] = (long)a.StateMask,
+                ["cloth"] = entry, ["joint"] = a.Joint, ["pin_joints"] = a.Group >= 0 && a.Group < m.JointSets.Count ? m.JointSets[a.Group].Joints.Select(j => (object?)(int)j).ToList() : null, ["offset"] = a.Offset.Cast<object?>().ToList(), ["shown"] = a.Shown, ["state_mask"] = (long)a.StateMask,
             });
         }
         output["cloths"] = cloths;

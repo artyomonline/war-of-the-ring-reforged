@@ -25,9 +25,11 @@ public sealed partial class SimWorld
         foreach (int team in Contenders.Where(t => !DefeatedTeams.Contains(t) && !OwnsBuilding(t)).ToArray())
         { DefeatedTeams.Add(team); NewlyDefeated.Add(team); }
         var standing = Contenders.Where(t => !DefeatedTeams.Contains(t)).ToArray();
-        if (standing.Length > 1) return;
-        Winner = standing.Length == 1 ? standing[0] : -1; OutcomeTick = Tick;
+        // Mac fork: allies left standing win together.
+        if (standing.Length > 1 && standing.Any(a => standing.Any(b => Enemies(a,b)))) return;
+        Winner = standing.Length > 0 ? standing[0] : -1; OutcomeTick = Tick;
     }
 
-    private string OutcomeDigest() => $":outcome:{string.Join(',',Contenders)}:{string.Join(',',DefeatedTeams)}:{Winner}:{OutcomeTick}";
+    private string OutcomeDigest() => $":outcome:{string.Join(',',Contenders)}:{string.Join(',',DefeatedTeams)}:{Winner}:{OutcomeTick}"
+        +(Mission == null && _friendly.Count > 0 ? ":allies:"+string.Join(';',_friendly.Select(p => $"{p.Key.Item1},{p.Key.Item2}")) : "");
 }

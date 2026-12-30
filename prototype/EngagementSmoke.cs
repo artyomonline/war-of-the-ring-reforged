@@ -18,7 +18,7 @@ public partial class Main
         foreach (var e in _world!.CombatEvents.Where(e=>e.Kind==CombatEventKind.Hit)) _engagementHitters[_world.Units[e.Unit].Team].Add(e.Unit);
         for (int team=0;team<2;team++) _engagementPeak[team]=Math.Max(_engagementPeak[team],_world.Units.Count(u=>u.Team==team && u.Attacking));
         foreach (var a in _world.Units.Where(u=>u.Health>0)) foreach (var b in _world.Units.Where(u=>u.Id>a.Id && u.Health>0))
-            _engagementSafe &= !SimWorld.BodiesOverlap(a,b);
+            _engagementSafe &= !_world!.BodiesOverlap(a,b);
     }
 
     private void EngagementSmokeInput()

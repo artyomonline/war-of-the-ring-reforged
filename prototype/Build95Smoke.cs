@@ -35,7 +35,7 @@ public partial class Main
                 Click(_commands.FateButton.GetGlobalRect().GetCenter());
                 break;
             case 166:
-                checks["global_back_restores_worker_commands"] = !_commands.GlobalAbilitiesOpen && _commands.BuildButton.Visible;
+                checks["global_back_restores_worker_commands"] = !_commands.GlobalAbilitiesOpen && _commands.BuildPanel;
                 Click(_commands.FateButton.GetGlobalRect().GetCenter());
                 break;
             case 168: PushKey(Key.Escape); break;
@@ -45,7 +45,7 @@ public partial class Main
                 break;
             case 172: PushGridKey(CommandPanel.BackSlot); break;
             case 174:
-                checks["global_grid_back_restores_commands"] = !_commands.GlobalAbilitiesOpen && _commands.BuildButton.Visible;
+                checks["global_grid_back_restores_commands"] = !_commands.GlobalAbilitiesOpen && _commands.BuildPanel;
                 var bank = world.Economies[PlayerTeam]; bank.Fate = 7;
                 bank.FateProgressMicro = world.FateRules!.LevelPerPoint*420_000L;
                 ApplySkirmishHud(_commands); InteractionHover(_commands.FateButton.GetGlobalRect().GetCenter());

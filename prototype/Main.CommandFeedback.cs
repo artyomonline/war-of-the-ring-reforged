@@ -42,8 +42,19 @@ public partial class Main
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded } };
     }
 
+    private Node3D? _moveMark; private double _moveMarkLeft;
+
+    /// <summary>The original's sign where the units were sent: the turning rune ring, gold for the Free Peoples, red for the Shadow.</summary>
+    private bool ShowMoveMark(Vector3 point)
+    {
+        int id = _world!.TeamFactions.GetValueOrDefault(PlayerTeam) == SimWorld.Evil ? 109 : 110; if (Effects() is not { } effects || effects.Create(id,once: true,drape: true,priority: 110) is not { } mark) return false;
+        // Over the fog too: the original marks the spot wherever the order goes (Rings.exe 0x4ac5de asks nothing about sight).
+        _moveMark?.QueueFree(); _moveMark = mark; _moveMarkLeft = effects.Seconds(id); AddChild(mark); mark.Position = point+new Vector3(0,.08f,0); return true;
+    }
+
     private void ShowGroundCommandFeedback(Vector3 point,bool ground = true)
     {
+        if (ShowMoveMark(point)) return;
         _commandDestination = point;
         _groundCommandOnTerrain = ground;
         _groundCommandTime = GroundCommandDuration;
@@ -62,6 +73,7 @@ public partial class Main
 
     private void PresentGroundCommandFeedback(float dt)
     {
+        if (_moveMark != null && (_moveMarkLeft -= dt) <= 0) { _moveMark.QueueFree(); _moveMark = null; }
         _groundCommandTime = Math.Max(0,_groundCommandTime-dt);
         if (_groundCommandRing == null) return;
         _groundCommandRing.Visible = _groundCommandTime > 0;
@@ -93,7 +105,7 @@ public partial class Main
     private void UpdatePointerHover()
     {
         _hoveredUnit = _hoveredStructure = -1;
-        if (!_pointerInWindow || !_windowFocused || _dragging || _panning
+        if (MissionScene || !_pointerInWindow || !_windowFocused || _dragging || _panning
             || !GetViewport().GetVisibleRect().HasPoint(_pointerPosition) || GetViewport().GuiGetHoveredControl() != null) return;
         var structure = StructureAt(_pointerPosition);
         _hoveredUnit = UnitAt(_pointerPosition,structure?.Distance)?.Id ?? -1;
@@ -116,24 +128,27 @@ public partial class Main
         return new Color(normal,baseline.A*Mathf.SmoothStep(0,CommandBlipRestore,second-CommandBlipOnTime));
     }
 
+    /// <summary>A mission always keeps the original gold rings, red for enemies.</summary>
+    private bool PlayerRings => _settings.PlayerColoredUnitSelectors && _mission == null;
+
     private static Color LegacyUnitRingColor(int owner,int viewpoint)
         => viewpoint >= 0 && owner >= 0 && owner != viewpoint ? LegacyEnemyUnitRing : LegacyFriendlyUnitRing;
 
     /// <summary>The colour a unit's ring is drawn in (build-180): its player's with player-coloured selectors (the default),
     /// else the classic gold for friends and red for enemies; selected and hovered rings lighten it.</summary>
     private Color UnitRingTint(SimUnit unit)
-        => _settings.PlayerColoredUnitSelectors ? TeamColor(unit.Team) : LegacyUnitRingColor(unit.Team,_observing ? _visionTeam : PlayerTeam);
+        => PlayerRings ? TeamColor(unit.Team) : _mission != null ? _world!.Enemies(PlayerTeam,unit.Team) ? LegacyEnemyUnitRing : LegacyFriendlyUnitRing : LegacyUnitRingColor(unit.Team,_observing ? _visionTeam : PlayerTeam);
 
     private void PresentCommandRing(SimUnit unit,UnitView view,float dt)
     {
         view.CommandBlip = Math.Max(0,view.CommandBlip-dt);
         bool flashing = view.CommandBlip > 0;
         bool selected = _selected.Contains(unit.Id), hovered = _hoveredUnit == unit.Id;
-        bool hoverOnly = hovered && !selected, playerColors = _settings.PlayerColoredUnitSelectors;
+        bool hoverOnly = hovered && !selected, playerColors = PlayerRings;
         var tint = UnitRingTint(unit);
         var normal = playerColors ? tint.Lightened(hoverOnly ? HoverUnitRingLightening : SelectedUnitRingLightening) : tint;
         var color = CommandRingColor(view.CommandBlip,tint,new Color(normal,hoverOnly ? .5f : 1),selected || hovered);
-        bool ring = unit.Present && (flashing ? color.A > .001f : selected || hovered);
+        bool ring = !MissionScene && unit.Present && (flashing ? color.A > .001f : selected || hovered);
         if (ring != view.RingShown) { view.Ring.Visible = ring; view.RingShown = ring; }
         if (!ring || !view.Drawn) return;
         var material = (StandardMaterial3D)view.Ring.MaterialOverride;

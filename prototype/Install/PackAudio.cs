@@ -12,7 +12,9 @@ namespace Reforged.Install;
 /// (combat/sounds/&lt;effect id&gt;.wav, always decoded). Files are built on request from the archives. Thread-safe.</summary>
 public sealed class PackAudio
 {
-    private static readonly int[] EffectEvents = [124, 147, 148, 149, 150, 243, 244, 245, 255, 256, 276, 277, 291];
+    private static readonly int[] EffectEvents = [91, 92, 124, 147, 148, 149, 150, 243, 244, 245, 255, 256, 276, 277, 291, 411, 412,
+        // Mac fork: the Evil side's own console sounds, fire and objectives, the weather's thunder, buildings hurt, and feet in water.
+        227, 285, 253, 290, 286, 275, 274, 283, 284, 367, 235, 287, 254, 288, 289, 236, 237, 238, 239, 240, 241, 242, 246, 30, 34, 35, 36, 37, 38, 39, 67, 68, 69, 84, 85, 86, 105, 135, 144, 170, 247, 299, 301, 329, 330, 335];
     /// <summary>Build-222: the original main menu's cue. Rings.exe's main-menu screen (0x48d849) adds MusicTracks id 17
     /// to an empty playlist in the normal theme: Mordor's Evil build music, not the Hobbit credits theme.</summary>
     private const string MenuTrack = "MUSIC_TRACK_MORDOR_EVIL";
@@ -77,6 +79,8 @@ public sealed class PackAudio
         }
         var melee = new JsonObject();
         var eventIds = new SortedSet<int>(EffectEvents);
+        // Mac fork: what each building sounds like when chosen, hurt and brought down.
+        foreach (var building in T("Buildings").Records) foreach (string sound in new[] { "SndSelectedDay","SndHealthyToDamaged","SndDamagedToBadlyDamaged","SndDestruction" }) if (T("SoundEvents").Get(I(building,sound)) != null) eventIds.Add(I(building,sound));
         foreach (string name in units.Order(StringComparer.Ordinal))
         {
             var unit = T("Units").Get(name);
@@ -116,7 +120,22 @@ public sealed class PackAudio
                 || track.Name.StartsWith("MUSIC_TRACK_GENERIC",StringComparison.Ordinal) && I(track,"ClanAffiliation") == 0) contexts.Add("Evil");
             foreach (string context in contexts) music[context]!.AsArray().Add(new JsonObject { ["Name"] = track.Name, ["File"] = Copy("Music",entry) });
         }
-        return new JsonObject { ["FormatVersion"] = 2, ["Speech"] = speech, ["Effects"] = effects, ["Melee"] = melee, ["Music"] = music, ["Sources"] = sources };
+        return new JsonObject { ["FormatVersion"] = 2, ["Speech"] = speech, ["Effects"] = effects, ["Melee"] = melee, ["Music"] = music, ["Narrator"] = Narrators(Copy), ["Sources"] = sources };
+    }
+
+    /// <summary>Mac fork: what each side's narrator says and when (Clans' columns), by the column's name.</summary>
+    private static readonly string[] Told = ["OutOfFood","OutOfOre","NotEnoughPower","PopulationLimit","OreLow","OreDepleted","WellLow","WellDepleted","BuildingFinished","UpgradeFinished","BuildingUpgraded",
+        "UnitsUnderAttack","BaseUnderAttack","AlliedUnitsUnderAttack","AlliedBaseUnderAttack","ObjectiveCompleted","NewObjective","MaxPopulation","TakenControlOfPOP","LostControlOfPOP","TakenControlOfCatapult","LostControlOfCatapult","HeroTakenCaptive","CatapultLaunched"];
+    private JsonObject Narrators(Func<string,LqrRecord,string> copy)
+    {
+        var sides = new JsonObject();
+        foreach (var (name,id) in new[] { ("Good",1),("Evil",2) })
+        {
+            var said = new JsonObject(); if (T("Clans").Get(id) is { } clan) foreach (string what in Told)
+                try { if (T("SpeechFX").Get(I(clan,what)) is { } line) said[what] = copy("SpeechFX",line); } catch (InvalidDataException) { } // an install without that recording says nothing
+            sides[name] = said;
+        }
+        return sides;
     }
 
     /// <summary>blood_effects.weapon_effect_rows over every composition (PackCombat's, here for the audio).</summary>

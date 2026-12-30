@@ -126,9 +126,9 @@ public partial class Main
             }
         if (rules.TryGetProperty("Projectiles",out var projectiles))
             foreach (var item in projectiles.EnumerateObject()) LoadProjectileStyle(item.Name,item.Value);
-        for (int index = 0; index < 4; index++)
+        for (int index = 0; index < 12; index++)
         {
-            var player = new AudioStreamPlayer3D { Bus = GameAudio.EffectsBus,MaxDistance = 65,UnitSize = 15 };
+            var player = GameAudio.Battle(new AudioStreamPlayer3D());
             AddChild(player); _impactPlayers.Add(player);
         }
     }
@@ -161,7 +161,7 @@ public partial class Main
         int voices = launches.GetArrayLength() > 0 ? Math.Clamp(launches[0].GetProperty("MaxSimultaneous").GetInt32(),1,16) : 0;
         while (_launchPlayers.Count < voices)
         {
-            var player = new AudioStreamPlayer3D {Bus = GameAudio.EffectsBus,MaxDistance = 65,UnitSize = 15};
+            var player = GameAudio.Battle(new AudioStreamPlayer3D());
             AddChild(player); _launchPlayers.Add(player);
         }
         if (projectile.TryGetProperty("Trail",out var trail) && trail.ValueKind == JsonValueKind.Object)
@@ -246,7 +246,7 @@ public partial class Main
             if (_projectileFlames.Remove(id,out var flame)) flame.Free();
             if (_projectileLights.Remove(id,out var light)) light.Free();
         }
-        double fraction = _paused ? 1 : Engine.GetPhysicsInterpolationFraction();
+        DropArrowEffects(living); double fraction = Held ? 1 : Engine.GetPhysicsInterpolationFraction();
         _projectileTime = Math.Max(_projectileTime,(_world.Tick-1+fraction)/SimWorld.TicksPerSecond);
         foreach (var arrow in _world.Projectiles)
         {
@@ -290,7 +290,7 @@ public partial class Main
             }
             // Build-150: a missile in the fog of the shown side's sight is not drawn.
             view.Visible = !Fogged || _world.InSight(ViewTeam,(int)(-view.Position.X*1000),(int)(view.Position.Z*1000));
-            if (_arrowTrails.TryGetValue(arrow.Id,out var ribbon)) ribbon.Record(_projectileTime,view.Position);
+            PresentArrowEffect(arrow,view.Position); if (_arrowTrails.TryGetValue(arrow.Id,out var ribbon)) ribbon.Record(_projectileTime,view.Position);
             if (_projectileLights.TryGetValue(arrow.Id,out var lightEffect))
                 lightEffect.Draw(_projectileTime-arrow.ReleaseTick/(double)SimWorld.TicksPerSecond,view.Position,0,loop:true,direction:direction);
             if (_projectileFlames.TryGetValue(arrow.Id,out var fire))

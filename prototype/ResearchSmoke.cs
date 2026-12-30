@@ -77,7 +77,7 @@ public partial class Main
             string building = buildings[_researchPlaced];
             switch (_researchStep++)
             {
-                case 0: Click((AdvancedBuilding(building) ? _commands.AdvancedBuildButton : _commands.BuildButton).GetGlobalRect().GetCenter()); break;
+                case 0: break;
                 case 1: _researchCells = VisiblePlacementCells(building); Click(_commands.ConstructionButton(building).GetGlobalRect().GetCenter()); break;
                 case 3: Click(PlacementPoint(_researchCells[0])); break;
                 case >= 5 when Site(building) is { Complete: true }: _researchPlaced++; _researchStep = 0; break;
@@ -308,7 +308,7 @@ public partial class Main
             case 420:
                 _researchChecks["moving_ranger_reappears_with_cooldown"] = !world.Units[_researchRanger].Camouflaged
                     && !_views[_researchRanger].Translucent && !_commands.DisplayedStatuses.Contains(ShownAbility(14,"Camouflage"))
-                    && _commands.AbilityButton(0).Disabled && _commands.AbilityLabel(0).EndsWith(GameText.T("tip.seconds_short"));
+                    && _commands.AbilityButton(0).Disabled && _commands.AbilityLabel(0) == "";
                 world.Enqueue(0,[_researchRanger],OrderKind.Stop); break;
             case 430:
                 if (Hold(world.Units[_researchRanger].AbilityReadyAt[0] > world.Tick)) break;

@@ -266,12 +266,17 @@ launcher.language.en,,English,английский,
 launcher.language.ru,,Russian,русский,
 "# Build-222: the main menu (MainMenu.cs) and the loading screen's steps (LoadingScreen.cs). The original's own labels where it has them."
 button.ok,Menu:9015,OK,,OK
-mainmenu.campaign,,Campaign,Кампания,
-mainmenu.campaign.tip,,The Good and Evil campaigns are not built yet.,Кампании Света и Тьмы еще не готовы.,
+mainmenu.campaign,,Good Campaign,Кампания Света,
+mainmenu.evil,,Evil Campaign,Кампания Тьмы,
+mainmenu.evil.tip,,The ten missions of the Dark Lord's servants.,Десять миссий слуг Темного Властелина.,
+mainmenu.campaign.tip,,The eleven missions of the Free Peoples.,Одиннадцать миссий Свободных народов.,
 mainmenu.skirmish,Menu:12,Skirmish,,Skirmish
 mainmenu.skirmish.tip,,Battle bots on any of the 32 multiplayer maps.,Сражение с ботами на любой из 32 карт сетевой игры.,
+mainmenu.multiplayer,Menu:2,Multiplayer,,Multiplayer
+mainmenu.multiplayer.tip,,A skirmish of two people on one network.,Сражение двух игроков в одной сети.,
 mainmenu.sandbox,,Sandbox,Песочница,Shown in a debug session only
 mainmenu.sandbox.tip,,"Try every unit out on an empty field, commanding both players.","Испытайте любые войска на пустом поле, командуя обоими игроками.",
+mainmenu.load,,Load Game,Загрузить игру,
 mainmenu.settings,Menu:3,Settings,,Options
 mainmenu.exit,Menu:8006,Exit,,Quit
 mainmenu.quit_question,Menu:3100,Confirm exit from the game.,,Asks before quitting
@@ -416,7 +421,6 @@ button.reset,Menu:9028,Reset,,Reset
 button.apply,Menu:9029,Apply,,Apply
 settings.tab.game,Menu:1600,Game,,Gameplay
 settings.tab.controls,Menu:1700,Controls,,Controls
-settings.tab.reforged,,Reforged,Reforged,
 settings.tab.audio,Menu:1604,Audio,,Sound
 settings.health_bars,,Health bars,Полоски здоровья,
 settings.player_bars,,Player-colored health bars,Полоски в цветах игроков,
@@ -439,15 +443,6 @@ settings.mute,,Mute all audio,Отключить весь звук,
 settings.mute.tip,,Silence every audio channel without changing its volume.,"Заглушить все каналы звука, не меняя их громкость.",
 settings.test_speech,,Test unit speech,Проверить речь,
 settings.audio_note,,Volume changes preview immediately. Apply or OK saves; Cancel restores the saved mix.,"Громкость меняется сразу. Применить или ОК сохраняют ее, Отмена возвращает сохраненную.",
-settings.edition,,Edition,Издание,
-settings.edition.purist,,Purist Edition,Классическое издание,
-settings.edition.purist.tip,,"Every Reforged improvement off, for play as close to the original game as possible.","Все улучшения Reforged выключены: игра как можно ближе к оригиналу.",
-settings.edition.reforged,,Reforged Edition,Издание Reforged,
-settings.edition.reforged.tip,,Every Reforged improvement on.,Все улучшения Reforged включены.,
-settings.edition.custom,,Custom Edition,Свое издание,
-settings.edition.custom.tip,,Choose each improvement yourself.,Каждое улучшение выбирается вручную.,
-settings.improvements,,Improvements,Улучшения,
-settings.no_improvements,,No Reforged improvements yet.,Улучшений Reforged пока нет.,
 settings.option.scaled_blood,,Scaled blood,Кровь по силе удара,
 settings.option.scaled_blood.tip,,"Harder hits throw more blood, and units bleed more often the more they are wounded. Off: every hit bleeds, as in the original.","Чем сильнее удар, тем больше крови, а чем сильнее ранен воин, тем чаще он кровоточит. Если выключено, кровь при каждом ударе, как в оригинале.",
 settings.controls_reference,,"Selection: click or drag; Shift-click adds/removes; Shift-drag adds.
@@ -456,7 +451,7 @@ I selects and centers the next idle worker.
 Groups: Ctrl+number assigns, Shift+number adds, number recalls, double-tap centers.
 Orders: A Attack, M Move, S Stop, H Hold Position, G Guard, T Patrol. Shift-click queues.
 Movement: F2 toggles global Walk / Run for your army without replacing orders.
-Right-click: move / attack; Ctrl adds attack-move. Esc or right-click cancels targeting.
+Right-click: move / attack; Ctrl adds attack-move. Orders and powers: choose the button, then right-click the target; left-click, Esc or the same button again cancels.
 Camera: arrows or middle-drag pan; the wheel steps between close, medium and far.
 Testing: Space pauses, Alt+right-click toggles an obstacle, Ctrl+Alt+right-click targets terrain beneath a bridge. F10 hides the interface.","Выделение: щелчок или рамка; Shift-щелчок добавляет или убирает; Shift-рамка добавляет.
 Двойной щелчок или Ctrl-щелчок выделяет все живые войска того же типа и стороны.
@@ -464,7 +459,7 @@ I выделяет следующего бездействующего рабо�
 Группы: Ctrl+цифра назначает, Shift+цифра добавляет, цифра вызывает, двойное нажатие показывает.
 Приказы: A Атака, M Движение, S Стоп, H Держать позицию, G Охрана, T Патруль. Shift-щелчок ставит в очередь.
 Движение: F2 переключает шаг и бег для всей армии, не отменяя приказов.
-Правый щелчок: движение или атака; с Ctrl — атака на марше. Esc или правый щелчок отменяет выбор цели.
+Правый щелчок: движение или атака; с Ctrl — атака на марше. Приказы и умения: выберите кнопку, затем правый щелчок по цели; левый щелчок, Esc или та же кнопка отменяют.
 Камера: стрелки или средняя кнопка двигают; колесо переключает близкое, среднее и дальнее расстояние.
 Испытания: Пробел — пауза, Alt+правый щелчок ставит или убирает препятствие, Ctrl+Alt+правый щелчок — цель на земле под мостом. F10 скрывает интерфейс.",
 settings.controls_debug,,Debug session: F4 opens the debug tools.,Отладочный сеанс: F4 открывает инструменты отладки.,

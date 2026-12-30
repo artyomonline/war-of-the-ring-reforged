@@ -11,7 +11,11 @@ public sealed class SurfaceNode
     public required int Cell { get; init; }
     public required long HeightMm { get; init; }
     public List<int> Links { get; } = [];
+    /// <summary>The links JoinPieces added across a crease of the mesh.</summary>
+    public HashSet<int> Joints { get; } = [];
     public required string Surface { get; init; }
+    /// <summary>A deck too narrow for the body test is walked along its middle line (NarrowDeck).</summary>
+    public bool Narrow { get; init; }
     public long? XMm { get; init; }
     public long? ZMm { get; init; }
 }
@@ -44,6 +48,7 @@ public sealed class MapNavigation
     public required bool Precise { get; init; }
     public byte[]? BuildingAllowed { get; init; }
     public long[] Inactive { get; init; } = [];
+    public List<Footprint> ArrowWalls { get; init; } = [];
     public List<BodyProfile> Profiles { get; set; } = [];
     /// <summary>The terrain heights in millimetres (heights.bin).</summary>
     public required long[] HeightsMm { get; init; }
@@ -56,7 +61,7 @@ public sealed class MapNavigation
 
     /// <summary>prepare_prototype.build_navigation: <paramref name="extra"/> are the start buildings' and construction
     /// sites' footprints, <paramref name="inactive"/> the obstacles that start open; the Sandbox skips the audit.</summary>
-    public static MapNavigation Build(World world,ModelResolver resolver,IReadOnlyList<Footprint> extra,IReadOnlyCollection<long> inactive,bool precise,bool audit)
+    public static MapNavigation Build(World world,ModelResolver resolver,IReadOnlyList<Footprint> extra,IReadOnlyCollection<long> inactive,bool precise,bool audit,bool trustPainted = false,Func<WorldObject,bool>? through = null)
     {
         var category = world.Categories.First(c => c.Name == "PATHING_CATEGORY_WALKER");
         var report = audit ? AuditCategory(world,category) : new List<(string Key,object? Value)> { ("skipped","Sandbox: every cell repainted walkable") };
@@ -65,9 +70,26 @@ public sealed class MapNavigation
         int width = (int)category.Grid![0], height = (int)category.Grid[1];
         var painted = category.Painted!.Bytes(width*height);
         double spacing = world.CellSize;
-        var footprints = PlacedFootprints(world,resolver).Concat(extra).ToList();
+        var placed = PlacedFootprints(world,resolver);
+        // Mac fork: in a dark mission scenery closes only what the map paints shut: a tree's box barred the only way out of the barrows.
+        if (through != null) placed.RemoveAll(f => world.Placements.Objects.FirstOrDefault(o => o.ObjectId == f.ObjectId) is { } thing && through(thing));
+        // Mac fork: the ground under a mission's great landmarks is already painted shut in their true shape. Their square box
+        // on top of that closed the ledge round the Tower of Sorcery, the only way to its third war post.
+        if (trustPainted) placed.RemoveAll(f =>
+        {
+            if (world.Placements.Objects.First(o => o.ObjectId == f.ObjectId).DatabaseTable != "Objects") return false;
+            int inside = 0, closed = 0;
+            for (int z = Math.Max(0,(int)(f.Polygon.Min(p => p.Z)/spacing)); z <= Math.Min(height-1,(int)(f.Polygon.Max(p => p.Z)/spacing)); z++)
+                for (int x = Math.Max(0,(int)(f.Polygon.Min(p => p.X)/spacing)); x <= Math.Min(width-1,(int)(f.Polygon.Max(p => p.X)/spacing)); x++)
+                    if (Intersects(f.Polygon,x*spacing+.4,(x+1)*spacing-.4,z*spacing+.4,(z+1)*spacing-.4)) { inside++; if (painted[z*width+x] == 0) closed++; }
+            bool drop = inside >= 100 && closed*10 >= inside*6;
+            if (drop && Environment.GetEnvironmentVariable("SURF") != null) Console.WriteLine($"SURF landmark {f.Name} {f.ObjectId} {closed}/{inside}");
+            return drop;
+        });
+        var footprints = placed.Concat(extra).ToList();
         var (allowed,obstacleReport) = GroundMask(width,height,spacing,painted,world.Heights,[.. footprints.Where(f => !inactive.Contains(f.ObjectId))],precise: precise);
         var surfaces = PlacedSurfaces(world,resolver);
+        if (Environment.GetEnvironmentVariable("SURF") is { } want) foreach (var f in surfaces) if (NarrowDeck(f.Triangles) != null && f.Name.Contains(want)) Console.WriteLine($"SURF {f.Name}");
         var (nodes,surfaceReport) = SurfaceGraph(width,height,spacing,painted,world.Heights,surfaces);
         var layers = RuntimeLayers(width,height,spacing,painted,world.Heights,nodes,footprints,Radius,BodyHeight,precise);
         var building = world.Categories.FirstOrDefault(c => c.Name == "PATHING_CATEGORY_BUILDING" && c.Painted != null);
@@ -75,7 +97,7 @@ public sealed class MapNavigation
         {
             Width = width, Height = height, Spacing = spacing, Allowed = allowed, Painted = painted, ObstacleReport = obstacleReport,
             SourceCategory = category.Name, Audit = report, Nodes = nodes, SurfaceReport = surfaceReport, Surfaces = surfaces, Obstacles = layers,
-            Precise = precise, Inactive = [.. inactive.Order()],
+            Precise = precise, Inactive = [.. inactive.Order()], ArrowWalls = PlacedArrowWalls(world,resolver),
             BuildingAllowed = building != null && building.Grid![0] == category.Grid[0] && building.Grid[1] == category.Grid[1] ? building.Painted!.Bytes(width*height) : null,
             HeightsMm = [.. world.Heights.Select(h => (long)Math.Round(h*1000,MidpointRounding.ToEven))],
         };
@@ -100,6 +122,26 @@ public sealed class MapNavigation
             }
             if (model.Boxes.Count == 0) throw new InvalidDataException("Pathing obstacle lacks an oriented collision box: "+obj.Name);
             foreach (var box in model.Boxes) result.Add(BoxFootprint(box,obj.ObjectId,obj.Name,obj.Scale,obj.Angles,obj.Position,model.Scale));
+        }
+        return result;
+    }
+
+    /// <summary>What stops an arrow (Rings.exe 0x44006d): the BBOX_LAYER_SUB_COLLISION boxes of every building and of the objects whose ProjectileResult is not IGNORE.</summary>
+    public static List<Footprint> PlacedArrowWalls(World world,ModelResolver resolver)
+    {
+        var db = resolver.Db; int layer = db["BBoxes"].Get("BBOX_LAYER_SUB_COLLISION")!.Id; var result = new List<Footprint>();
+        var models = new Dictionary<string,(double[] Scale,List<LmdBox> Boxes)>();
+        foreach (var obj in world.Placements.Objects)
+        {
+            if (obj.DatabaseTable is not { } table || obj.Model == null || obj.IsWalkable) continue; var record = db[table].Get((int)obj.Reference); if (record == null) continue;
+            if (table != "Buildings" && !(record.Table.HasColumn("ProjectileResult") && record["ProjectileResult"] is int stops && stops != 0)) continue;
+            if (!models.TryGetValue(obj.Model,out var model))
+            {
+                try { var resolved = resolver.Resolve(obj.Model); model = (Scale(resolved),[.. resolver.Model((string)resolved["file"]!).BoundingBoxes.Where(b => b.Layer == layer && b.Joint == -1 && b.Flag == 0)]); }
+                catch (InvalidDataException) { model = ([1,1,1],[]); }
+                models[obj.Model] = model;
+            }
+            foreach (var box in model.Boxes) try { result.Add(BoxFootprint(box,obj.ObjectId,obj.Name,obj.Scale,obj.Angles,obj.Position,model.Scale)); } catch (InvalidDataException) { }
         }
         return result;
     }
@@ -284,6 +326,58 @@ public sealed class MapNavigation
     private static readonly (double X,double Z)[] Offsets = [.. Enumerable.Range(-4,9).SelectMany(i => Enumerable.Range(-4,9).Where(j => i != 0 || j != 0).Select(j => (i/10.0,j/10.0)))
         .OrderBy(o => o.Item1*o.Item1+o.Item2*o.Item2).ThenBy(o => o.Item2).ThenBy(o => o.Item1)];
 
+    /// <summary>Mac fork: how high a step between the ground and a deck a unit takes (0.25 m left many bridges and stairs
+    /// without a way on), and links that bypass the body support test because they bridge a crease in the mesh.</summary>
+    private const double StepHeight = .7;
+
+    /// <summary>Mac fork: a ramp, its stairs and the platform they lead to are one walkable mesh, but the graph broke where the
+    /// slope changes sharply. Pieces of the same mesh whose nodes stand within a stride are joined.</summary>
+    private static void JoinPieces(List<SurfaceNode> nodes,int[] surfaceOf,Func<int,P3> point,int count)
+    {
+        var piece = new int[nodes.Count]; Array.Fill(piece,-1);
+        for (int start = 0; start < nodes.Count; start++)
+        {
+            if (piece[start] >= 0) continue;
+            var queue = new Queue<int>(); queue.Enqueue(start); piece[start] = start;
+            while (queue.Count > 0)
+                foreach (int link in nodes[queue.Dequeue()].Links) if (link >= count && piece[link-count] < 0) { piece[link-count] = start; queue.Enqueue(link-count); }
+        }
+        for (int i = 0; i < nodes.Count; i++)
+            for (int j = i+1; j < nodes.Count && surfaceOf[j] == surfaceOf[i]; j++)
+            {
+                if (piece[i] == piece[j] || nodes[i].Narrow) continue;
+                var a = point(i); var b = point(j);
+                double run = Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z)),rise = Math.Abs(a.Y-b.Y);
+                if (run > 1.9 || rise > run*1.4+.2) continue;
+                nodes[i].Links.Add(count+j); nodes[j].Links.Add(count+i);
+                nodes[i].Joints.Add(count+j); nodes[j].Joints.Add(count+i);
+            }
+    }
+
+    /// <summary>Mac fork: Lothlórien's only way over the Nimrodel is a strip a metre and a half wide with gaps in its edge,
+    /// which carries no body. Such a deck is walked in single file along its middle: points a metre apart from end to end.</summary>
+    private static List<P3>? NarrowDeck(Tri[] triangles)
+    {
+        if (triangles.Length == 0) return null;
+        var corners = triangles.SelectMany(t => new[] { t.A,t.B,t.C }).ToArray();
+        double area = triangles.Sum(t => Math.Abs((t.B.X-t.A.X)*(t.C.Z-t.A.Z)-(t.C.X-t.A.X)*(t.B.Z-t.A.Z))/2);
+        var far = corners.MaxBy(c => (c.X-corners[0].X)*(c.X-corners[0].X)+(c.Z-corners[0].Z)*(c.Z-corners[0].Z));
+        double length = corners.Max(c => Math.Sqrt((c.X-far.X)*(c.X-far.X)+(c.Z-far.Z)*(c.Z-far.Z)));
+        if (length < 5 || area/length > 1.6) return null;
+        var near = corners.MaxBy(c => (c.X-far.X)*(c.X-far.X)+(c.Z-far.Z)*(c.Z-far.Z));
+        P3 Middle(P3 end) { var at = corners.Where(c => Math.Sqrt((c.X-end.X)*(c.X-end.X)+(c.Z-end.Z)*(c.Z-end.Z)) < 1.7).ToArray(); return new(at.Average(c => c.X),at.Average(c => c.Z),at.Average(c => c.Y)); }
+        P3 a = Middle(far), b = Middle(near);
+        int steps = Math.Max(1,(int)Math.Ceiling(Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z))));
+        var line = new List<P3>(); double y = a.Y;
+        for (int i = 0; i <= steps; i++)
+        {
+            double t = i/(double)steps, x = a.X+(b.X-a.X)*t, z = a.Z+(b.Z-a.Z)*t; double? found = null;
+            foreach (var tri in triangles) if (HeightAt(x,z,tri) is { } h && (found == null || Math.Abs(h-y) < Math.Abs(found.Value-y))) found = h;
+            line.Add(new(x,z,y = found ?? y));
+        }
+        return line;
+    }
+
     /// <summary>prototype_navigation.build: the layered walker graph over the placed walkable meshes (no footprints).</summary>
     public static (List<SurfaceNode> Nodes,List<(string,int,int,int)> Report) SurfaceGraph(int width,int height,double spacing,byte[] allowed,double[] heights,List<Surface> surfaces)
     {
@@ -293,6 +387,7 @@ public sealed class MapNavigation
         var byCell = new Dictionary<int,List<int>>();
         List<int> Cell(int cell) => byCell.TryGetValue(cell,out var list) ? list : byCell[cell] = [];
         var reports = new List<(string,int,int,int)>();
+        var narrowLinks = new List<(int,int)>();
         List<int> Around(int cell,int reach)
         {
             var found = new List<int>();
@@ -323,6 +418,37 @@ public sealed class MapNavigation
                     }
             }
             int first = nodes.Count;
+            if (NarrowDeck(surface.Triangles) is { } line)
+            {
+                // Each end reaches the nearest walkable cell of its bank.
+                var entrances = new HashSet<int>();
+                foreach (bool last in new[] { false,true })
+                {
+                    var p = last ? line[^1] : line[0]; int cx = (int)(p.X/spacing), cz = (int)(p.Z/spacing); (double Distance,int Cell,P3 At)? best = null;
+                    for (int z = Math.Max(0,cz-3); z <= Math.Min(height-1,cz+3); z++)
+                        for (int x = Math.Max(0,cx-3); x <= Math.Min(width-1,cx+3); x++)
+                        {
+                            if (allowed[z*width+x] == 0) continue;
+                            double gx = (x+.5)*spacing, gz = (z+.5)*spacing, y = TerrainHeight(gx,gz,width,spacing,heights), d = Math.Sqrt((gx-p.X)*(gx-p.X)+(gz-p.Z)*(gz-p.Z));
+                            if (d <= 3 && Math.Abs(y-p.Y) <= 1.2 && (best == null || d < best.Value.Distance)) best = (d,z*width+x,new(gx,gz,y));
+                        }
+                    if (best is not { } bank) continue;
+                    entrances.Add(bank.Cell);
+                    if (last) line.Add(bank.At); else line.Insert(0,bank.At);
+                }
+                for (int i = 0; i < line.Count; i++)
+                {
+                    int cell = (int)(line[i].Z/spacing)*width+(int)(line[i].X/spacing);
+                    Cell(cell).Add(nodes.Count);
+                    nodes.Add(new SurfaceNode { Cell = cell, HeightMm = (long)Math.Round(line[i].Y*1000), Surface = surface.Name, Narrow = true,
+                        XMm = (long)Math.Round(line[i].X*1000), ZMm = (long)Math.Round(line[i].Z*1000) });
+                    triangles.Add(surface.Triangles); surfaceOf.Add(s);
+                    if (i > 0) { narrowLinks.Add((nodes.Count-2,nodes.Count-1)); }
+                }
+                foreach (int end in new[] { first,nodes.Count-1 }) if (entrances.Contains(nodes[end].Cell)) nodes[end].Links.Add(nodes[end].Cell);
+                reports.Add((surface.Name,surface.Triangles.Length,nodes.Count-first,0));
+                continue;
+            }
             void Add(int cell,double x,double z,long y,bool offset)
             {
                 Cell(cell).Add(nodes.Count);
@@ -378,16 +504,17 @@ public sealed class MapNavigation
         for (int i = 0; i < nodes.Count; i++)
         {
             var node = nodes[i]; int cell = node.Cell; var p = Point(i);
+            if (node.Narrow) continue;
             double ground = TerrainHeight(p.X,p.Z,width,spacing,heights);
             double center = TerrainHeight((cell%width+.5)*spacing,(cell/width+.5)*spacing,width,spacing,heights);
-            if (allowed[cell] != 0 && Math.Abs(ground-p.Y) <= .25 && Math.Abs(center-p.Y) <= .25) node.Links.Add(cell);
+            if (allowed[cell] != 0 && Math.Abs(ground-p.Y) <= StepHeight && Math.Abs(center-p.Y) <= StepHeight) node.Links.Add(cell);
             for (int dz = -1; dz <= 1; dz++)
                 for (int dx = -1; dx <= 1; dx++)
                 {
                     if (!(cell%width+dx >= 0 && cell%width+dx < width && cell/width+dz >= 0 && cell/width+dz < height)) continue;
                     foreach (int j in Cell(cell+dz*width+dx))
                     {
-                        if (j <= i) continue;
+                        if (j <= i || nodes[j].Narrow) continue;
                         var other = Point(j);
                         if (Math.Abs(p.Y-other.Y) > spacing) continue;
                         IReadOnlyList<Tri> tris = surfaceOf[i] == surfaceOf[j] && ReferenceEquals(triangles[i],triangles[j]) ? triangles[i] : [.. triangles[i],.. triangles[j]];
@@ -398,6 +525,12 @@ public sealed class MapNavigation
                         }
                     }
                 }
+        }
+        JoinPieces(nodes,surfaces.Count > 0 ? [.. surfaceOf] : [],Point,count);
+        foreach (var (a,b) in narrowLinks)
+        {
+            nodes[a].Links.Add(count+b); nodes[b].Links.Add(count+a);
+            nodes[a].Joints.Add(count+b); nodes[b].Joints.Add(count+a);
         }
         foreach (var node in nodes) node.Links.Sort();
         return (nodes,reports);
@@ -446,9 +579,12 @@ public sealed class MapNavigation
         {
             var (radiusMm,heightMm) = sorted[index];
             double radius = radiusMm/1000.0, bodyHeight = heightMm/1000.0;
+            // Mac fork: the original lets every walker use any bridge its walkable mesh joins. A deck therefore only has to
+            // carry the base body (its edge may pass under a wide rider); headroom and obstacles keep the full body.
+            double support = Math.Min(radius,Radius);
             var blocked = new HashSet<int>();
             for (int i = 0; i < Nodes.Count; i++)
-                if (!CoversBody(nodePoints[i],nodePoints[i],surfaces[Nodes[i].Surface],radius)) blocked.Add(count+i);
+                if (!Nodes[i].Narrow && !CoversBody(nodePoints[i],nodePoints[i],surfaces[Nodes[i].Surface],support)) blocked.Add(count+i);
             foreach (var (surfaceName,triangles) in surfaces)
                 foreach (var triangle in triangles)
                 {
@@ -463,7 +599,7 @@ public sealed class MapNavigation
                             if (allowed[n] != 0 && !blocked.Contains(n))
                             {
                                 var (x,z,y) = Point(n);
-                                if (y+.3 < floor && floor < y+bodyHeight && Intersects(polygon,x-radius,x+radius,z-radius,z+radius)) blocked.Add(n);
+                                if (y+StepHeight < floor && floor < y+bodyHeight && Intersects(polygon,x-radius,x+radius,z-radius,z+radius)) blocked.Add(n);
                             }
                             // A node's column holds its position, so the nodes the triangle can reach stand in these cells.
                             if (!nodesByCell.TryGetValue(n,out var here)) continue;
@@ -471,21 +607,24 @@ public sealed class MapNavigation
                             {
                                 if (Nodes[i].Surface == surfaceName || blocked.Contains(count+i)) continue;
                                 var (x,z,y) = nodePoints[i];
-                                if (y+.3 < floor && floor < y+bodyHeight && Intersects(polygon,x-radius,x+radius,z-radius,z+radius)) blocked.Add(count+i);
+                                if (y+StepHeight < floor && floor < y+bodyHeight && Intersects(polygon,x-radius,x+radius,z-radius,z+radius)) blocked.Add(count+i);
                             }
                         }
                 }
+            bool nodesJoined(int a,int b) => Nodes[a-count].Joints.Contains(b);
             var blockedEdges = new List<(int,int)>();
             foreach (var (a,b) in edges)
             {
                 if (blocked.Contains(a) || blocked.Contains(b)) continue;
+                // A step onto the deck or across a crease of its mesh: no plane carries the body there, the unit just steps.
+                if (a < count || nodesJoined(a,b)) continue;
                 var triangles = new List<Tri>();
                 var names = new List<string>();
                 foreach (int n in new[] { a,b }) if (n >= count && !names.Contains(Nodes[n-count].Surface)) names.Add(Nodes[n-count].Surface);
                 foreach (string name in names) triangles.AddRange(surfaces[name]);
                 if (a < count || b < count)
                     foreach (int n in new[] { a,b }) { var p = Point(n); triangles.AddRange(GroundPatch(p.X,p.Z,radius+spacing)); }
-                if (!CoversBody(Point(a),Point(b),triangles,radius)) blockedEdges.Add((a,b));
+                if (!CoversBody(Point(a),Point(b),triangles,support)) blockedEdges.Add((a,b));
             }
             profiles[index] = new(radiusMm,heightMm,[.. blocked.Order()],blockedEdges,
                 RuntimeLayers(width,height,spacing,allowed,heights,Nodes,footprints,radius,bodyHeight,Precise));
@@ -698,6 +837,14 @@ public sealed class MapNavigation
             if (Precise) w.WriteString("footprint_collision","swept-circle-v1");
             if (BuildingAllowed != null) w.WriteString("building_allowed_base64",Convert.ToBase64String(BuildingAllowed));
             if (Inactive.Length > 0) { w.WritePropertyName("inactive_obstacles"); w.WriteStartArray(); foreach (long id in Inactive) w.WriteNumberValue(id); w.WriteEndArray(); }
+            w.WritePropertyName("arrow_walls"); w.WriteStartArray();
+            foreach (var wall in ArrowWalls)
+            {
+                w.WriteStartArray(); w.WriteNumberValue(wall.ObjectId); w.WriteNumberValue((long)Math.Round(wall.YMin*1000)); w.WriteNumberValue((long)Math.Round(wall.YMax*1000));
+                foreach (var (x,z) in wall.Polygon) { w.WriteNumberValue((long)Math.Round(x*1000)); w.WriteNumberValue((long)Math.Round(z*1000)); }
+                w.WriteEndArray();
+            }
+            w.WriteEndArray();
             w.WritePropertyName("body_profiles"); w.WriteStartArray();
             foreach (var profile in Profiles)
             {

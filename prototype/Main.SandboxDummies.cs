@@ -80,7 +80,7 @@ public partial class Main
     private void AnimateDummyDamage()
     {
         if (_world == null || _dummyDamage.Count == 0) return;
-        double fraction = _paused ? 1 : Engine.GetPhysicsInterpolationFraction();
+        double fraction = Held ? 1 : Engine.GetPhysicsInterpolationFraction();
         double now = (_world.Tick-1+fraction)/SimWorld.TicksPerSecond;
         var right = _camera.GlobalTransform.Basis.X;
         foreach (var entry in _dummyDamage.ToArray())

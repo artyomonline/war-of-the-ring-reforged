@@ -25,7 +25,7 @@ public partial class CommandPanel
     public bool TrainingBarLoaded => _trainingBar.Texture != null;
     /// <summary>Only building actions on show: training, plus the upgrade where the building has one.</summary>
     public bool PaletteOnlyTraining => _trainButtons.Any(b => b.Visible) && !_buttons.Values.Concat(_abilities).Concat(_constructionButtons)
-        .Concat([_buildButton,_backButton,_cancelConstructionButton]).Any(b => b.Visible);
+        .Concat([_cancelConstructionButton]).Any(b => b.Visible);
 
     private void CreateProductionControls()
     {
@@ -34,10 +34,11 @@ public partial class CommandPanel
             int chosen = slot;
             // Grid positions row by row (the Citadel's Legolas and Gandalf take A and S on the second row).
             var button = new Button { Position = new(788+slot%4*56,34+slot/4*56),Size = new(54,54),FocusMode = FocusModeEnum.None,ExpandIcon = true,Visible = false };
-            Skin(button); AddHotkey(button,GridKeys[slot].ToString()); button.Pressed += () => TrainingChosen?.Invoke(chosen);
+            Skin(button); button.AddThemeColorOverride("icon_disabled_color",new Color(.9f,.9f,.9f,.5f)); AddHotkey(button,GridKeys[slot].ToString()); button.Pressed += () => TrainingChosen?.Invoke(chosen);
             _trainButtons[slot] = button; _content.AddChild(button);
         }
         _upgradeButton = ActionButton(UpgradeSlot); _upgradeButton.Pressed += () => UpgradeChosen?.Invoke();
+        CreateDemolishControls();
         // Original selection panel: the unit in training with the purple bar, followed by the queue. Build-224: under the
         // building's health bar, where the console's bottom line used to repeat it in words.
         _training = new Control { Position = new(0,TrainingTop),Size = new(235,46),Visible = false,MouseFilter = MouseFilterEnum.Ignore };
@@ -45,7 +46,7 @@ public partial class CommandPanel
         for (int index = 0; index < _queueButtons.Length; index++)
         {
             int chosen = index;
-            var button = new Button { Position = index == 0 ? new(0,0) : new(50+(index-1)*36,14),Size = index == 0 ? new(44,44) : new(32,32),
+            var button = new Button { Position = index == 0 ? new(0,0) : new(50+(index-1)*33,14),Size = index == 0 ? new(44,44) : new(31,31),
                 FocusMode = FocusModeEnum.None,ExpandIcon = true };
             Skin(button); button.Pressed += () => TrainingCancelled?.Invoke(chosen);
             _queueButtons[index] = button; _training.AddChild(button);
@@ -60,14 +61,13 @@ public partial class CommandPanel
     /// <summary>Training buttons, the upgrade button and the queue of the player's selected building. An upgrade in
     /// progress heads the queue, as in the original (local skirmish-003), and its portrait cancels it.</summary>
     public void RefreshProduction(SimWorld world,ProductionBuilding? producer,ConstructionSite? site = null,string? upgradePortrait = null,
-        string? researchPortrait = null)
+        Func<string,string?>? techniquePortrait = null)
     {
         var upgrade = site is { Complete: true } && site.Team == PlayerTeam ? world.UpgradeRules(site) : null;
-        bool upgrading = upgrade != null && site!.Upgrading;
         for (int slot = 0; slot < _trainButtons.Length; slot++)
         {
             var button = _trainButtons[slot];
-            button.Visible = producer != null && slot < producer.Units.Length;
+            button.Visible = producer != null && slot < producer.Units.Length && !world.NeverHere(PlayerTeam,producer.Units[slot],world.ProductionRules[producer.Units[slot]].Prerequisites);
             if (!button.Visible) continue;
             var rules = world.TrainingCost(PlayerTeam,world.ProductionRules[producer!.Units[slot]]);
             button.Disabled = !world.CanTrain(PlayerTeam,producer.Id,slot,out string reason);
@@ -78,7 +78,7 @@ public partial class CommandPanel
                 HudTip.Costs(rules.FoodCost,rules.OreCost,rules.FateCost,rules.Population),
                 Seconds("tip.time",rules.DurationTicks),GameText.Record(rules.Unit,"description"),button.Disabled ? reason : null);
         }
-        _upgradeButton.Visible = upgrade != null;
+        _upgradeButton.Visible = upgrade != null && !world.NeverHere(PlayerTeam,upgrade.Name,upgrade.Prerequisites);
         if (upgrade != null)
         {
             _upgradeButton.Disabled = !world.CanUpgrade(PlayerTeam,site!.Id,out string reason);
@@ -92,39 +92,19 @@ public partial class CommandPanel
                 opens.Length > 0 ? GameText.Labeled("tip.opens",string.Join(", ",opens)) : null,
                 GameText.Record(upgrade.Name,"description"),_upgradeButton.Disabled ? reason : null);
         }
-        // An upgrade or a research in progress heads the queue (local skirmish-003): its own portrait, progress and refund.
-        var research = site is { Research: { } name } && site.Team == PlayerTeam ? world.Techniques.First(t => t.Name == name) : null;
-        (string Label,string? Portrait,int Done,int Duration,int Food,int Ore)? head = upgrading
-            ? (GameText.T("queue.upgrading",upgrade!.DisplayName),upgradePortrait,site!.UpgradeTicks,upgrade.DurationTicks,
-                upgrade.FoodCost*upgrade.FoodRefundPpm/1_000_000,upgrade.OreCost*upgrade.OreRefundPpm/1_000_000)
-            : research != null ? (GameText.T("queue.researching",research.DisplayName),researchPortrait,site!.ResearchTicks,research.DurationTicks,research.FoodCost,research.OreCost) : null;
-        _training.Visible = producer is { Queue.Count: > 0 } || head != null;
-        // Build-224: the queue speaks for itself (its portraits' tooltips); the console's bottom line no longer spells out
-        // the training, the queue length or the rally point.
-        var queue = producer?.Queue ?? [];
-        if (head == null && queue.Count == 0) return;
-        int done = head?.Done ?? producer!.ProgressTicks;
-        int duration = head?.Duration ?? world.ProductionRules[queue[0].Unit].DurationTicks;
-        int percent = done*100/duration;
-        _trainingBar.Texture ??= _art.GetValueOrDefault("console_g_progressbar");
-        _trainingProgress.Size = new(185f*done/duration,6);
-        int offset = head != null ? 1 : 0;
+        // Whatever the building was told to do stands in one line; the first is being done, and every portrait calls its own off.
+        SiteWork[] line = site != null ? [.. site.Works] : [.. (producer?.Queue ?? []).Select(q => new SiteWork(WorkKind.Unit,q.Unit,q.Sequence,q.FoodPaid,q.OrePaid,q.FatePaid))]; if (site != null && site.Team != PlayerTeam) line = [];
+        _training.Visible = line.Length > 0; if (line.Length == 0) return;
+        var (done,duration) = line[0].Kind == WorkKind.Unit ? (producer?.ProgressTicks ?? 0,world.ProductionRules[line[0].Name].DurationTicks) : line[0].Kind == WorkKind.Upgrade ? (site!.UpgradeTicks,world.BuildingRules[line[0].Name].DurationTicks)
+            : (site!.ResearchTicks,world.Techniques.First(t => t.Name == line[0].Name).DurationTicks);
+        int percent = done*100/Math.Max(1,duration); _trainingBar.Texture ??= _art.GetValueOrDefault("console_g_progressbar"); _trainingProgress.Size = new(185f*done/Math.Max(1,duration),6);
         for (int index = 0; index < _queueButtons.Length; index++)
         {
-            var button = _queueButtons[index]; button.Visible = index < queue.Count+offset;
-            if (!button.Visible) continue;
-            if (index < offset)
-            {
-                button.Icon = head!.Value.Portrait == null ? null : _art.GetValueOrDefault(head.Value.Portrait);
-                button.TooltipText = HudTip.Make($"{head.Value.Label} · {percent}%",null,GameText.T("queue.refund",head.Value.Food,head.Value.Ore));
-                continue;
-            }
-            var rules = world.ProductionRules[queue[index-offset].Unit];
-            var paid = queue[index-offset];
-            button.Icon = _art.GetValueOrDefault(PortraitName(rules.Unit));
-            int food = paid.FoodPaid < 0 ? rules.FoodCost : paid.FoodPaid,ore = paid.OrePaid < 0 ? rules.OreCost : paid.OrePaid;
-            button.TooltipText = HudTip.Make(index == 0 ? GameText.T("queue.training",rules.DisplayName)+$" · {percent}%" : GameText.T("queue.queued",rules.DisplayName),null,
-                (paid.FatePaid < 0 ? rules.FateCost : paid.FatePaid) is > 0 and var fate ? GameText.T("queue.refund_fate",food,ore,fate) : GameText.T("queue.refund",food,ore));
+            var button = _queueButtons[index]; button.Visible = index < line.Length; if (!button.Visible) continue; var work = line[index];
+            string name = work.Kind == WorkKind.Unit ? world.ProductionRules[work.Name].DisplayName : work.Kind == WorkKind.Upgrade ? world.BuildingRules[work.Name].DisplayName : world.Techniques.First(t => t.Name == work.Name).DisplayName;
+            string? portrait = work.Kind == WorkKind.Unit ? PortraitName(work.Name) : work.Kind == WorkKind.Upgrade ? upgradePortrait : techniquePortrait?.Invoke(work.Name); button.Icon = portrait == null ? null : _art.GetValueOrDefault(portrait);
+            string label = index > 0 ? GameText.T("queue.queued",name) : GameText.T(work.Kind == WorkKind.Unit ? "queue.training" : work.Kind == WorkKind.Upgrade ? "queue.upgrading" : "queue.researching",name)+$" · {percent}%";
+            button.TooltipText = HudTip.Make(label,null,work.Fate > 0 ? GameText.T("queue.refund_fate",work.Food,work.Ore,work.Fate) : GameText.T("queue.refund",work.Food,work.Ore));
         }
     }
 }

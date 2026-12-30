@@ -105,11 +105,12 @@ public partial class Main : Node3D
         public SummonPresentation? Summon;
         public HeadingPlayback Heading = new();
         public bool Translucent;
+        public (MeshInstance3D Mesh,bool Shell,bool Fades)[]? Shell; public (int Ripe,int Left) ShellLook = (0,12); public int ShellDied = -1; public ShaderMaterial? Silhouette; public MeshInstance3D[]? Shapes;
         public (MeshInstance3D Mesh,int Surface,Material? Faded)[]? Ghost;
         /// <summary>Build-158 (Main.UnitPresentation.cs): drawn this frame (visible to the viewer and in view), whether
         /// the root will show, animation time banked while not drawn, and what Godot was last told.</summary>
         public bool Drawn = true,WillShow = true,Shown = true,RingShown;
-        public double PendingAdvance;
+        public double PendingAdvance; public float Sized = 1; public bool Webbed;
         /// <summary>Came back into view this frame: Main steps it once more before Godot takes over again.</summary>
         public bool Resuming;
         /// <summary>The clip the last physics frame showed the pieces for at time 0.</summary>
@@ -245,6 +246,8 @@ public partial class Main : Node3D
         try
         {
             await LoadSandboxAsync();
+            if (NetMatch) await MeetPeer();
+            if (_resume is { } resume) { _resume = null; await ResumeMatch(resume); }
             await FinishLoadingScreen();
             // Play starts on a physics frame, so the first physics step still comes before the first drawn frame (it
             // gives the units spawned late in the load, such as the Sandbox's dummies, their models).
@@ -252,9 +255,10 @@ public partial class Main : Node3D
             _hud.Visible = !_hideHud;
             if (_openDebugMenu) { _hud.Show(); _toolsPanel.Show(); RefreshDebugMenu(); }
         }
+        catch (OperationCanceledException stopped) { _loadFailed = true; GD.Print("LOAD left: "+stopped.Message); }
         catch (Exception error)
         {
-            _loadFailed = true;
+            _loadFailed = true; if (NetMatch) Net?.Leave();
             _hud.Visible = true;
             _toolsPanel.Visible = true;
             // Build-215: nothing is imported any more; build-217: a load fails only on the install (or a developer cache folder).
@@ -277,7 +281,10 @@ public partial class Main : Node3D
     private string ReadText(string relative) => InstallCombatText(relative) ?? System.IO.File.ReadAllText(CachePath(relative));
 
     private Node3D LoadGlb(string relative, Color? teamColor = null)
-        => InstallModel(relative) is { } glb ? _presentation.Load(glb, relative, teamColor) : _presentation.Load(CachePath(relative), relative, teamColor);
+    {
+        if (InstallModel(relative) is not { } glb) return _presentation.Load(CachePath(relative), relative, teamColor);
+        var root = _presentation.Load(glb, relative, teamColor); if (_installModels is { } install) MeshFrames.Dress(root,relative,glb,file => install.Archives.Read(file["extracted/".Length..])); return root;
+    }
 
     /// <summary>A model file's extras.wotrAppearance, from the install's model when there is one (build-198).</summary>
     private JsonElement ReadAppearance(string relative)
@@ -299,6 +306,7 @@ public partial class Main : Node3D
         var manifest = _cacheFiles.Root;
         if (manifest.GetProperty("format_version").GetInt32() != 1) throw new InvalidOperationException("Unsupported cache format");
         _skirmish = manifest.TryGetProperty("mode",out var mode) && mode.GetString() == "skirmish";
+        PrepareCampaign(manifest);
         _sandboxMap = _skirmish && manifest.TryGetProperty("sandbox",out var sandbox) && sandbox.GetBoolean();
         // Build-183: the map's own name in the install's language (MultiPlayerMaps.ltx), as the setup screen lists it.
         _mapName = SetupScreen.MapTitle(_sandboxMap ? SetupScreen.SandboxStem : manifest.TryGetProperty("map_file",out var mapFile)
@@ -314,6 +322,8 @@ public partial class Main : Node3D
         _presentation.Classic = true; _presentation.CloudMap = ClassicLighting.CloudMap(_lighting);
         if (manifest.TryGetProperty("team_colors", out var colors))
             _teamColors = colors.EnumerateArray().Select(c => new Color(c[0].GetSingle(), c[1].GetSingle(), c[2].GetSingle())).ToArray();
+        ChooseTeamColors();
+        if (_campaign != null) ColourMissionSides();
         string rulesPath = manifest.GetProperty("combat_rules").GetString()!;
         await LoadingStep("loading.rules",.16f);
         (_rules,var rulesData) = await Task.Run(() => (CombatRules.Parse(ReadText(rulesPath)),ReadJson(rulesPath)));
@@ -335,6 +345,8 @@ public partial class Main : Node3D
                     s.TryGetProperty("x_mm", out var x) ? x.GetInt32() : null, s.TryGetProperty("z_mm", out var z) ? z.GetInt32() : null)).ToArray() : null,
                 dynamic ? _obstacleLayers.EnumerateArray().Select(NavigationObstacle.Parse).ToArray() : null);
             navigation.LoadBodyProfiles(nav);
+            if (nav.TryGetProperty("arrow_walls",out var walls)) navigation.LoadArrowWalls(walls.EnumerateArray().Select(w => { var v = w.EnumerateArray().Select(n => n.GetInt32()).ToArray();
+                return (v[0],new NavigationFootprint([.. Enumerable.Range(0,(v.Length-3)/2).Select(i => new FootprintPoint(v[3+2*i],v[4+2*i]))],v[1],v[2])); }));
             if (nav.TryGetProperty("inactive_obstacles",out var inactive))
                 foreach (var id in inactive.EnumerateArray()) navigation.SetObstacle(id.GetInt32(),false);
             return (nav,navigation,dynamic);
@@ -346,8 +358,9 @@ public partial class Main : Node3D
         await LoadingStep("loading.terrain",.32f);
         string mapScene = manifest.GetProperty("map").GetString()!;
         var installScene = await Task.Run(InstallSceneGlb); // Build-210: built from the install while the rest loaded.
-        var map = installScene != null ? _presentation.Load(installScene,mapScene) : LoadGlb(mapScene); AddChild(map);
+        var map = installScene != null ? _presentation.Load(installScene,mapScene) : LoadGlb(mapScene); AddChild(map); _scenery = map as Node3D; _covers = null; _thinTrees = null; _thinning.Clear(); if (_scenery != null && _installModels is { } moving) GD.Print($"Map: {MeshFrames.Lay(_scenery,file => moving.Archives.Read(file["extracted/".Length..]))} things that move");
         _terrainMesh = Descendants(map).OfType<MeshInstance3D>().FirstOrDefault(m => m.Name == "Terrain");
+        if (OS.GetCmdlineUserArgs().Contains("--mission-smoke") && _terrainMesh != null) { var spots = Enumerable.Range(0,_terrainMesh.Mesh.GetSurfaceCount()).SelectMany(i => _terrainMesh.Mesh.SurfaceGetArrays(i)[(int)Mesh.ArrayType.TexUV].AsVector2Array()).ToArray(); GD.Print($"GROUND SPOTS {spots.Min(v => v.X)}..{spots.Max(v => v.X)} {spots.Min(v => v.Y)}..{spots.Max(v => v.Y)}"); }
         var gate = Descendants(map).OfType<Node3D>().FirstOrDefault(n => n.Name.ToString() == "MAIN_GATE");
         _fortressFocus = gate?.GlobalPosition + new Vector3(17, 0, -4)
             ?? new Vector3(-navigation.Width * navigation.CellSize / 2000f, 0, navigation.Height * navigation.CellSize / 2000f);
@@ -382,6 +395,7 @@ public partial class Main : Node3D
             if (_modelTemplates.Count > _loadedTemplates) { _loadedTemplates = _modelTemplates.Count; await LoadingStep(null,null); }
             int team = spawn.GetProperty("team").GetInt32(), cell = spawn.GetProperty("cell").GetInt32();
             if (_skirmish && !SlotOpen(team)) continue;
+            if (spawn.TryGetProperty("height",out var level) && cell < _world!.Navigation.GroundCount) { var (columnX,columnZ) = _world.Navigation.Center(cell); cell = Math.Max(cell,_world.Navigation.LevelNode(columnX,columnZ,level.GetInt32())); }
             bool primary = team == PlayerTeam && _primarySquad.Count < 6;
             if (_surfaceSmoke && primary) { cell = surfaceNavigation.Nearest(surfaceStart, surfaceSpawns); surfaceSpawns.Add(cell); }
             // Map caches since build-48 name the unit; the pack's model list may grow.
@@ -391,11 +405,12 @@ public partial class Main : Node3D
             var unit = _world.Spawn(team, cell,definition);
             if (primary) _primarySquad.Add(unit.Id);
             AddUnitView(unit);
+            if (spawn.TryGetProperty("object",out var placed)) _campaignUnits[placed.GetInt32()] = unit.Id;
         }
         SpawnFactionStartUnits();
         _spawnCount = _world.Units.Count;
         _friendlySquads.AddRange(_world.Units.Where(u => u.Team == PlayerTeam).Select(u => u.Id).Chunk(6));
-        for (int slot = 0; slot < _friendlySquads.Count; slot++) _controlGroups.Assign(slot,_friendlySquads[slot],LivingFriendly);
+        if (AutomatedRun) for (int slot = 0; slot < _friendlySquads.Count; slot++) _controlGroups.Assign(slot,_friendlySquads[slot],LivingFriendly);
         _commands.TeamColors = _teamColors;
         await LoadingStep("loading.console",.6f);
         // HUD art is faction content: in the pack, or in a self-contained cache.
@@ -403,8 +418,8 @@ public partial class Main : Node3D
         _heroBar.LoadArtwork(_commands);
         if (_skirmish) await LoadSkirmishScene(manifest);
         var framed = _skirmish && _world.Units.Any(u => u.Team == StartViewTeam) ? _world.Units.Where(u => u.Team == StartViewTeam).ToList() : _world.Units;
-        float spanX = (framed.Max(u => u.X)-framed.Min(u => u.X))/1000f;
-        float spanZ = (framed.Max(u => u.Z)-framed.Min(u => u.Z))/1000f;
+        float spanX = framed.Count == 0 ? 0 : (framed.Max(u => u.X)-framed.Min(u => u.X))/1000f;
+        float spanZ = framed.Count == 0 ? 0 : (framed.Max(u => u.Z)-framed.Min(u => u.Z))/1000f;
         // Build-222: a player starts at the chosen camera level; an observer and the test scenes frame the start group.
         _squadDistance = CameraLimited ? PlayCameraDistance : Math.Max(StartDistance,Math.Max(spanX,spanZ)*1.9f);
         // Build each spawned body's region cache during loading, before a
@@ -527,7 +542,7 @@ public partial class Main : Node3D
         _hud.MouseFilter = Control.MouseFilterEnum.Ignore;
         _hud.AddChild(new BuildOverlay { Line = 1 });
         _heroBar = new HeroBar(); _hud.AddChild(_heroBar);
-        _heroBar.HeroChosen += ChooseHero;
+        _heroBar.HeroChosen += ChooseHero; _heroBar.HeroAimed += id => { if (!_settings.LeftClickStyle) TargetCard(id,right: true); };
         CreateDebugMenu();
         _commands = new CommandPanel(); _hud.AddChild(_commands);
         CreateOutcomePanel();
@@ -537,17 +552,15 @@ public partial class Main : Node3D
         _commands.CommandChosen += ChooseCommand;
         _commands.WalkRunChosen += ToggleWalkRun;
         _commands.IdleWorkerChosen += ChooseIdleWorker;
-        _commands.GlobalAbilitiesChosen += () => { CancelTargeting(); OpenBuildMenu(false); };
+        _commands.GlobalAbilitiesChosen += () => { CancelTargeting(); };
         _commands.GlobalPowerChosen += ChooseGlobalPower;
         _commands.PlacePowerChosen += ChoosePlacePower;
         _commands.GlobalAbilitiesClosed += () => { if (_pendingGlobalPower >= 0) CancelTargeting(); };
         _commands.AbilityChosen += ChooseAbility;
         _commands.ConstructionChosen += ChooseConstruction;
-        _commands.BuildMenuChosen += OpenBuildMenu;
-        _commands.AdvancedBuildMenuChosen += () => OpenBuildMenu(true,advanced: true);
         _commands.TrainingChosen += ChooseTraining;
         _commands.TrainingCancelled += CancelTraining;
-        _commands.UpgradeChosen += ChooseUpgrade;
+        _commands.UpgradeChosen += ChooseUpgrade; _commands.DemolishChosen += () => ChooseDemolish(); _commands.CatapultChosen += () => ChooseCatapult();
         _commands.ResearchChosen += ChooseResearch;
         // Build-173: a garrison box sends its unit out of the tower.
         _commands.GarrisonSlotChosen += unit => {
@@ -560,12 +573,20 @@ public partial class Main : Node3D
         };
         _commands.GroupChosen += slot => UseGroup(slot,Input.IsPhysicalKeyPressed(Key.Ctrl),Input.IsPhysicalKeyPressed(Key.Shift));
         _commands.UnitChosen += (id,append,sameType) => {
+            if (TargetCard(id) || !append && !sameType && FocusCard(id)) return;
             _selectedStructure = null;
             ClearConstructionTargeting();
             _orders.Cancel();
-            if (_world != null) UnitSelection.Click(_selected,_world.Units,LivingUnit(id) ? _world.Units[id] : null,append,sameType);
+            if (_world != null) UnitSelection.Click(_selected,_world.Units,LivingUnit(id) ? _world.Units[id] : null,append,sameType,OnScreen);
             SelectionSpeech();
         };
+        _commands.UnitAimed += id => { if (!_settings.LeftClickStyle) TargetCard(id,right: true); };
+        _commands.UnitSingled += id => {
+            if (TargetCard(id) || _world == null || !LivingUnit(id)) return;
+            _selectedStructure = null; ClearConstructionTargeting(); _orders.Cancel(); _commands.FocusKind = null;
+            UnitSelection.Click(_selected,_world.Units,_world.Units[id],false,false); SelectionSpeech(); CentreOn(id);
+        };
+        _commands.UnitHeld += HoldCard; _heroBar.HeroHeld += HoldCard;
         _commands.MapChosen += point => { if (_world != null) CenterViewOn(point); };
         _commands.MapOrdered += OrderFromMinimap;
     }
@@ -573,6 +594,7 @@ public partial class Main : Node3D
     public override void _UnhandledInput(InputEvent input)
     {
         if (_world is null || _loadFailed || _loading) return;
+        if (MissionInput(input)) return;
         // The game menu holds play: Esc steps back out of it, and nothing reaches the battlefield.
         if (_gameMenu.Visible) { if (input is InputEventKey { Pressed: true,Echo: false,Keycode: Key.Escape }) _gameMenu.Back(); return; }
         // The result stops play, but an observer can still page the overview, the Stats tab above all.
@@ -584,14 +606,16 @@ public partial class Main : Node3D
             if (mouse.ButtonIndex == MouseButton.Middle) _panning = mouse.Pressed;
             if (mouse.ButtonIndex == MouseButton.Left)
             {
-                if (mouse.Pressed && _constructionTargeting) TargetConstruction(mouse.Position,mouse.ShiftPressed);
-                else if (mouse.Pressed && _orders.Pending != null) Order(mouse.Position,mouse.CtrlPressed,mouse.ShiftPressed);
+                if (mouse.Pressed && Aiming && _settings.LeftClickStyle) Aim(mouse);
+                // The original's own way (Rings.exe 0x4ae490, 0x4ae9fd): the left button gives up what was being aimed, and with it the page of the powers of fate.
+                else if (mouse.Pressed && (Aiming || _commands.GlobalAbilitiesOpen && !_settings.LeftClickStyle)) { CancelTargeting(); _commands.CloseGlobalAbilities(); }
                 else if (mouse.Pressed) { _dragStart = mouse.Position; _dragging = true; _selectSameType = mouse.CtrlPressed || mouse.DoubleClick; }
             }
             if (mouse.ButtonIndex == MouseButton.Right && mouse.Pressed)
             {
-                if (_orders.Pending != null || _constructionTargeting) CancelTargeting();
+                if (Aiming) { if (_settings.LeftClickStyle) CancelTargeting(); else Aim(mouse); }
                 else if (mouse.AltPressed && !mouse.CtrlPressed) ToggleObstacle(mouse.Position);
+                else if (TryPushBoulder(mouse.Position)) { }
                 else if (!TrySetRallyPoint(mouse.Position))
                 {
                     if (mouse.CtrlPressed && !mouse.AltPressed) _orders.Begin(OrderKind.AttackMove);
@@ -605,25 +629,29 @@ public partial class Main : Node3D
         }
         if (input is InputEventKey key && key.Pressed && !key.Echo)
         {
+            if (key.Keycode == Key.F5) { QuickSave(); return; }
+            if (key.Keycode is Key.Enter or Key.KpEnter && OpenChat()) return;
             if (key.Keycode == Key.Space)
             {
-                SetPaused(!_paused);
+                if (!NetPause()) SetPaused(!_paused);
             }
             if (key.Keycode is Key.Minus or Key.KpSubtract) StepSpeed(-1);
             if (key.Keycode is Key.Equal or Key.Plus or Key.KpAdd) StepSpeed(1);
             if (key.Keycode == Key.Escape)
             {
-                if (_pendingGlobalPower >= 0) CancelTargeting();
+                if (_commands.ForgetDemolish()) { }
+                else if (_pendingGlobalPower >= 0) CancelTargeting();
                 else if (_commands.GlobalAbilitiesOpen) _commands.CloseGlobalAbilities();
                 else if (_orders.Pending != null || _constructionTargeting) CancelTargeting();
-                else if (_buildMenu) OpenBuildMenu(false);
                 else { _selected.Clear(); _selectedStructure = null; _selectedObelisk = -1; }
                 _dragging = false; _hud.SelectionBox = null;
             }
             if (_observing && (ObserverHotkey(key) || FogHotkey(key))) return;
             if (_sandboxMap && key.Keycode == Key.Tab && !key.CtrlPressed && !key.AltPressed && !key.MetaPressed) { SwitchSandboxPlayer(); return; }
+            if (!key.CtrlPressed && !key.AltPressed && !key.MetaPressed && UseBuildKey(key.PhysicalKeycode)) return;
             if (key.Keycode == Key.I && !key.CtrlPressed && !key.AltPressed && !key.MetaPressed) { ChooseIdleWorker(); return; }
             // Grid hotkeys go by key position, so they follow QWER/ASDF/ZXCV on any keyboard layout.
+            if (key.PhysicalKeycode == Key.X && key.AltPressed && !key.CtrlPressed && !key.MetaPressed && ChooseDemolish()) return;
             int gridSlot = CommandPanel.GridSlot(key.PhysicalKeycode);
             if (gridSlot >= 0 && !key.CtrlPressed && !key.AltPressed && !key.MetaPressed && UseGridHotkey(gridSlot)) return;
             OrderKind? command = key.Keycode switch {
@@ -665,7 +693,7 @@ public partial class Main : Node3D
         if (next == null) return;
         _lastIdleWorker = next.Id;
         if (_orders.Pending != null || _constructionTargeting) CancelTargeting();
-        _commands.CloseGlobalAbilities(); OpenBuildMenu(false);
+        _commands.CloseGlobalAbilities();
         _dragging = false; _hud.SelectionBox = null;
         _selectedStructure = null; _selected.Clear(); _selected.Add(next.Id);
         _focus = UnitPosition(next); UpdateCamera();
@@ -739,7 +767,8 @@ public partial class Main : Node3D
             if (unit == null && structure is { } hit) { CommandSandboxPlayer(_structureViews[hit.Id].Team); SelectStructure(hit.Id,append); return; }
             if (unit != null) CommandSandboxPlayer(unit.Team);
             _selectedStructure = null;
-            UnitSelection.Click(_selected,_world!.Units,unit,append,sameType);
+            // A double click takes the same kind of unit only where it can be seen on the screen.
+            UnitSelection.Click(_selected,_world!.Units,unit,append,sameType,OnScreen);
             SelectionSpeech();
             return;
         }
@@ -747,7 +776,7 @@ public partial class Main : Node3D
         int? previousStructure = _selectedStructure;
         _selectedStructure = null; _selectedObelisk = -1;
         if (!append || !_selected.All(LivingFriendly)) _selected.Clear();
-        foreach (var unit in _world!.Units.Where(u => (u.Team == PlayerTeam || _observing) && u.Present && _world.CanSeeUnit(ViewTeam,u)))
+        foreach (var unit in _world!.Units.Where(u => (u.Team == PlayerTeam || _observing || _world.Mission?.Awaited.ContainsKey((MissionRuntime.Deed.Pick,u.Id)) == true) && u.Present && _world.CanSeeUnit(ViewTeam,u)))
             if (InBox(rect,unit)) _selected.Add(unit.Id);
         // Units in the box (or retained by Shift) take priority. Structures
         // remain a separate inspection selection when no units are selected.
@@ -765,6 +794,25 @@ public partial class Main : Node3D
         }
         if (StructureInBox(rect) is int structureId) SelectStructure(structureId);
         else if (append) _selectedStructure = previousStructure;
+    }
+
+    /// <summary>Whether a unit's body is in the part of the view the console leaves free.</summary>
+    private bool OnScreen(SimUnit unit)
+    {
+        if (!_views.TryGetValue(unit.Id,out var view)) return false; var at = view.Root.GlobalPosition+Vector3.Up*(unit.Definition.BodyHeightMm/2000f); if (_camera.IsPositionBehind(at)) return false;
+        var seen = GetViewport().GetVisibleRect(); return seen.HasPoint(_camera.UnprojectPosition(at)) && !(_commands.IsVisibleInTree() && _commands.GetGlobalRect() is var console && console.Size.Y < seen.Size.Y*.6f && console.HasPoint(_camera.UnprojectPosition(at)));
+    }
+
+    private void CentreOn(int id) { if (_world == null || !LivingUnit(id)) return; _focus = UnitPosition(_world.Units[id]); ClampFocus(); UpdateCamera(); }
+
+    private int _heldCard = -1; private double _heldFor;
+    /// <summary>A card held down: after a moment the view goes along with that unit until the button is let go.</summary>
+    private void HoldCard(int id) { _heldCard = id; _heldFor = 0; }
+    private void FollowHeldCard(double delta)
+    {
+        if (_heldCard < 0) return; if (!Input.IsMouseButtonPressed(MouseButton.Left) || !LivingUnit(_heldCard) || !_views.TryGetValue(_heldCard,out var view)) { _heldCard = -1; return; }
+        _heldFor += delta; if (_heldFor < .3 || MissionScene) return;
+        var at = view.Root.Position; _focus = _focus.DistanceTo(at) > 60 ? at : _focus.Lerp(at,1-Mathf.Exp(-(float)delta*12)); ClampFocus();
     }
 
     private bool InBox(Rect2 rect,SimUnit unit)
@@ -786,9 +834,17 @@ public partial class Main : Node3D
         return ClipSelectionTriangle(rect,Geometry2D.ConvexHull(points.ToArray())).Length > 0;
     }
 
+    /// <summary>Whether the next click names a target or a place: for an order, a power or a building.</summary>
+    private bool Aiming => _orders.Pending != null || _constructionTargeting;
+    private void Aim(InputEventMouseButton mouse)
+    {
+        if (_constructionTargeting) TargetConstruction(mouse.Position,mouse.ShiftPressed); else Order(mouse.Position,mouse.CtrlPressed,mouse.ShiftPressed);
+    }
+
     private void Order(Vector2 mouse, bool groundOnly = false,bool queued = false)
     {
         if (_orders.Pending == OrderKind.UseGlobalPower) { TargetGlobalPower(mouse); return; }
+        if (_pendingCatapult >= 0 && _orders.Pending == OrderKind.UsePlacePower) { TargetCatapult(mouse); return; }
         if (_orders.Pending == OrderKind.UsePlacePower) { TargetPlacePower(mouse); return; }
         if (_orders.Pending == OrderKind.UseAbility) { TargetAbility(mouse); return; }
         if (!_world!.Units.Any(u => u.Team == PlayerTeam && u.Health > 0 && _selected.Contains(u.Id))) return;
@@ -828,7 +884,7 @@ public partial class Main : Node3D
     {
         if (_world == null || !_world.Units.Any(u => u.Team == PlayerTeam && u.Health > 0 && _selected.Contains(u.Id))) return;
         _dragging = false; _hud.SelectionBox = null;
-        ClearConstructionTargeting(); _buildMenu = false;
+        ClearConstructionTargeting();
         if (_orders.Begin(kind)) _status = CommandPanel.OrderName(kind)+": choose a target";
         else SendOrder(new(kind));
     }
@@ -845,7 +901,7 @@ public partial class Main : Node3D
     private void CancelTargeting()
     {
         _pendingGlobalPower = -1;
-        _pendingPlacePower = -1;
+        _pendingPlacePower = -1; _pendingCatapult = -1;
         ReserveHerbsTargeting(-1);
         ClearConstructionTargeting();
         _orders.Cancel(); _status = "Command targeting cancelled";
@@ -892,7 +948,7 @@ public partial class Main : Node3D
         int selected = PickObstacle(mouse);
         if (_world!.ConstructionSites.Values.Any(s => s.Obstacle == selected))
         { _status = "Resource building footprints follow construction"; return; }
-        if (selected < 0) return;
+        if (selected < 0 || NetMatch) return;
         _pendingObstacle = selected;
         _pendingObstacleActive = !_world!.Navigation.IsObstacleActive(selected);
         _world.EnqueueObstacle(selected, _pendingObstacleActive);
@@ -935,6 +991,7 @@ public partial class Main : Node3D
 
     public override void _PhysicsProcess(double delta)
     {
+        NetListen();
         if (_world is null || _loadFailed || _loading || (_paused && !_singleStepRequested)) return;
         using var stressPhysics = StressTime(1);
         _presentStep = _paused;
@@ -944,11 +1001,14 @@ public partial class Main : Node3D
         // slow for the chosen speed the game runs slower, not the frame rate, and every tick stays the same.
         using var physicsTime = SimProfiler.Time("godot physics frame");
         long burstStart = System.Diagnostics.Stopwatch.GetTimestamp();
-        for (int burst = _presentStep ? 1 : _speed, step = 0; step < burst && (step == 0 || !_paused
+        for (int burst = _presentStep ? 1 : _lockstep != null ? NetBurst() : _speed, step = 0; step < burst && (step == 0 || !_paused
             && System.Diagnostics.Stopwatch.GetElapsedTime(burstStart).TotalMilliseconds < SpeedBudgetMs); step++)
         {
+            if (_lockstep != null && !NetReady()) break;
             long stepStart=_engagementSmoke?System.Diagnostics.Stopwatch.GetTimestamp():0;
-            _world.Step();
+            _world.Step(); NetPlayed();
+            Autosave(); StepSaveSmoke(); StepMissionSmoke();
+            if (_closing) return;
             RecordBuildingDestructions();
             RecordProfileDigest();
             if (_sandboxMap) RefillSandboxMapBanks();
@@ -956,12 +1016,13 @@ public partial class Main : Node3D
             if (_engagementSmoke) RecordEngagementStep(System.Diagnostics.Stopwatch.GetElapsedTime(stepStart).TotalMilliseconds);
             PresentCombatEvents();
             PresentBloodEvents();
-            PresentWorldAudio();
+            PresentWorldAudio(); PresentWarnings();
             PresentAbilityEvents();
             if (_sandboxMap) PresentDummyDamage();
             PresentFoundationFailures();
             if (_skirmish) PresentPlaceCaptures();
             PresentOutcome();
+            if (_mission is { Ended: true }) break;
         }
         // Build-159: the console's bank and population once per physics frame, for its last tick (nothing is drawn
         // between the ticks of a speed burst).
@@ -1005,6 +1066,7 @@ public partial class Main : Node3D
                 view.DesiredYaw = Mathf.Atan2(-(siteX-unit.X),siteZ-unit.Z);
             }
             else if (WorkFacing(unit) is float facing) view.DesiredYaw = facing;
+            else if (_world.Mission != null && !unit.Moving) { view.Heading.Reset(); view.DesiredYaw = (float)UnitFacing.Sample(unit.Facing,unit.Facing,1); }
             else if (unit.Movement.Count >= 2)
             {
                 var previous = unit.Movement[0]; var next = unit.Movement[^1];
@@ -1028,6 +1090,7 @@ public partial class Main : Node3D
             if ((state is "walk" or "run") && clip == "") clip = StateClip(view,"walk");
             var gather = WorkerAnimation(unit);
             if (gather != null) clip = gather.Value.Clip;
+            if (unit.Snare != Snare.None && state != "death") state = "idle"; var pose = (state == "idle" || state == "death" && unit.InEgg) && gather == null ? MissionPose(unit,view) : null; if (pose != null) clip = pose.Value.Clip;
             bool timed = gather is { Ticks: > 0 };
             bool restartAttack = unit.StrikeActive && view.AttackSerial != unit.AttackSerial;
             bool restartCast = unit.Casting && view.CastSerial != unit.CastSerial;
@@ -1038,7 +1101,7 @@ public partial class Main : Node3D
                 {
                     FlushAnimation(view);
                     var resource = view.Player.GetAnimation(animation);
-                    resource.LoopMode = state is "death" or "attack" or "cast" or "nature" or "summon" || timed ? Animation.LoopModeEnum.None : Animation.LoopModeEnum.Linear;
+                    resource.LoopMode = state is "death" or "attack" or "cast" or "nature" or "summon" || timed || pose is { Loop: false } ? Animation.LoopModeEnum.None : Animation.LoopModeEnum.Linear;
                     if (restartAttack || restartCast) view.Player.Stop();
                     // Simulation-seeked clips have SpeedScale=0: a timed blend would never advance.
                     view.Player.Play(animation,state is "attack" or "cast" or "nature" or "summon" || timed ? 0 : 0.12); view.Clip = clip;
@@ -1049,7 +1112,7 @@ public partial class Main : Node3D
                 : gather != null && unit.Moving && !unit.Walking ? 1_000_000f/unit.Definition.WalkScale : 1);
             view.AttackSerial = unit.AttackSerial;
             view.CastSerial = unit.CastSerial;
-            view.State = gather?.State;
+            view.State = gather?.State ?? pose?.State;
             // A unit not drawn gets this again when it comes into view (PresentPose).
             view.AppearanceClip = clip;
             if (!unit.StrikeActive && !unit.Casting && view.Drawn) view.Appearance?.Apply(clip,0,view.State);
@@ -1062,18 +1125,19 @@ public partial class Main : Node3D
         if (_combatSmoke)
             foreach (var unit in _world.Units.Where(u => u.Health > 0))
                 foreach (var other in _world.Units.Where(u => u.Health > 0 && u.Id > unit.Id))
-                    _combatSpacingPassed &= !SimWorld.BodiesOverlap(unit,other);
+                    _combatSpacingPassed &= !_world!.BodiesOverlap(unit,other);
     }
 
     public override void _Process(double delta)
     {
-        if (_closing) return;
+        if (_closing) return; MeshFrames.Pace = _paused ? 0 : _speed; CampaignPictures(delta); WorkPictures();
         if (_frontEndLayer != null) { _frames++; if (_setupSmoke) SetupSmokeInput(); if (_menuSmoke) MenuSmokeInput(); return; }
         if (_world is null || _loadFailed || _loading) return;
         if (_stressBenchmark) StressFrameBegin();
         using var stressProcess = StressTime(0);
         using var processTime = SimProfiler.Time("godot process frame");
         PresentOrderSpeech();
+        PresentMission(delta); MissionPictures();
         if (_audioSmoke) AudioSmokeInput();
         ReportProfile();
         using (SimProfiler.Time("hud observer")) RefreshObserverPanel(delta);
@@ -1087,7 +1151,7 @@ public partial class Main : Node3D
             {
                 var unit = _world.Units[id];
                 var view = _views[id];
-                double fraction = _paused ? 1 : Engine.GetPhysicsInterpolationFraction();
+                double fraction = Held ? 1 : Engine.GetPhysicsInterpolationFraction();
                 _lastPoseFraction = fraction;
                 if (PresentCorpse(unit,view,fraction)) { if (!view.Buried) UpdateDrawn(unit,view); else _presentedChanged = true; continue; }
                 if (unit.Movement.Count > 0)
@@ -1101,7 +1165,7 @@ public partial class Main : Node3D
                 }
                 float before = Mathf.Abs(Mathf.AngleDifference(view.Yaw,view.DesiredYaw));
                 float yaw = unit.Definition.IsRanged ? (float)UnitFacing.Sample(unit.PreviousFacing,unit.Facing,fraction)
-                    : Mathf.RotateToward(view.Yaw,view.DesiredYaw,dt*8);
+                    : Mathf.RotateToward(view.Yaw,view.DesiredYaw,dt*(_world.Mission == null ? 8 : Mathf.DegToRad(_world.TurnStep(unit)*20/1000f)));
                 float after = Mathf.Abs(Mathf.AngleDifference(yaw,view.DesiredYaw));
                 if (before > .01f && after < before && after > .001f) _turningSeen++;
                 if (yaw != view.Yaw) { view.Root.Rotation = new(0,yaw,0); view.Yaw = yaw; }
@@ -1114,14 +1178,14 @@ public partial class Main : Node3D
                     bool aimed = unit.AttackAimTick != unit.AttackStartTick
                         || Math.Abs(UnitFacing.Delta(unit.Facing,unit.AttackAimDirection)) <= UnitFacing.AttackTolerance;
                     _rangedFacingVerified &= Mathf.Abs(Mathf.AngleDifference(yaw,view.DesiredYaw))
-                        <= turn*Mathf.Pi/180000+.00001f && turn <= UnitFacing.StepAngle && aimed;
+                        <= turn*Mathf.Pi/180000+.00001f && turn <= _world.TurnStep(unit) && aimed;
                 }
                 LiftKnockback(unit,view,fraction);
                 bool appeared = UpdateDrawn(unit,view);
                 if (view.Drawn) PresentPose(unit,view,fraction,appeared);
             }
         SimProfiler.Record("units loop A",loopA);
-        using (SimProfiler.Time("units blood")) PresentBlood(_paused ? 1 : Engine.GetPhysicsInterpolationFraction());
+        using (SimProfiler.Time("units blood")) PresentBlood(Held ? 1 : Engine.GetPhysicsInterpolationFraction());
         long loopB = SimProfiler.Start();
         UpdatePointerHover();
         foreach (int id in _presented)
@@ -1133,10 +1197,10 @@ public partial class Main : Node3D
             // the last posed frame gave every unit.
             if (!posed && UpdateDrawn(unit,view)) PresentPose(unit,view,_lastPoseFraction,true);
             if (view.Shown != view.WillShow) { view.Root.Visible = view.WillShow; view.Shown = view.WillShow; }
-            PresentInvisibility(unit,view);
+            PresentInvisibility(unit,view); PresentSilhouette(unit,view);
             // Build-167: a hero out of view hides its glow (within its view margin, so nothing on screen changes) instead
             // of rebuilding it every frame; coming back into view redraws it where the hero is.
-            if (!view.Drawn) view.HeroGlow?.Conceal();
+            if (!view.Drawn || MissionScene) view.HeroGlow?.Conceal();
             else view.HeroGlow?.Draw(view.Root.GlobalPosition,unit.Present && view.Shown && !view.Translucent,
                 point => unit.Node < _world.Navigation.GroundCount
                     ? _world.Navigation.GroundHeight((int)(-point.X*1000),(int)(point.Z*1000))/1000f : view.Root.GlobalPosition.Y);
@@ -1147,7 +1211,7 @@ public partial class Main : Node3D
                 var tint = HealthTints.Of(unit.HealthMilli,unit.MaxHealth*1000L,poisoned: unit.Poisons.Count > 0);
                 view.Health?.SetStyle(tint == HealthTint.Poisoned || !_playerColoredBars ? HealthBar.Tinted(tint) : TeamColor(unit.Team),
                     _overheadBars ? UnitBarHeight(unit) : .12f);
-                view.Health?.Refresh(unit.Present ? unit.Health : 0,unit.MaxHealth);
+                RuleBar(unit,view); view.Health?.Refresh(unit.Present && !_barHidden ? unit.Health : 0,unit.MaxHealth);
             }
             PresentCommandRing(unit,view,dt);
         }
@@ -1158,23 +1222,26 @@ public partial class Main : Node3D
         PresentProjectiles();
         PresentHealingEffects();
         PresentElvenEffects();
-        PresentAuras();
+        PresentAuras(); PresentUnitEffects(delta); PresentTreads(delta); PresentCloth(delta); PresentThinTrees(delta); PresentMapEffects(); PresentWildlife(delta); PresentWeatherSound(delta); PresentDepletion(); PresentSpellNodes(delta);
         PresentDroppedObjects();
         SimProfiler.Record("godot effects",effectPresentation);
         var edge = EdgePan();
         float right = Math.Clamp((Input.IsPhysicalKeyPressed(Key.Right) ? 1 : 0) - (Input.IsPhysicalKeyPressed(Key.Left) ? 1 : 0) + edge.X,-1,1);
         float forward = Math.Clamp((Input.IsPhysicalKeyPressed(Key.Down) ? 1 : 0) - (Input.IsPhysicalKeyPressed(Key.Up) ? 1 : 0) + edge.Y,-1,1);
+        if (right != 0 || forward != 0) { if (LessonHoldsCamera) right = forward = 0; else if (_world is { } scrolled) _scrolledAt = scrolled.Tick; }
         if (_stressBenchmark || _constructionSmoke || _structureSmoke || _productionSmoke || _placementSmoke || _dwarfHallSmoke || _gameMenu.Visible) right = forward = 0;
-        EaseZoom(dt);
+        EaseZoom(dt); FollowHeldCard(delta);
         Pan(right * dt * _distance * 0.6f, forward * dt * _distance * 0.6f);
         UpdateCamera();
+        FitShadows();
         _commands.SetMinimapView(ViewFootprint());
         long hudPresentation = SimProfiler.Start();
         _selected.RemoveWhere(id => !LivingUnit(id) || !_world.CanSeeUnit(ViewTeam,_world.Units[id]));
         // Selected units are alive, so the active roster (in id order) holds them all.
-        var units = _world.ActiveUnits.Where(u => _selected.Contains(u.Id)).ToList();
-        if (units.Count == 0 && _pendingGlobalPower < 0 && _pendingPlacePower < 0) _orders.Cancel();
-        if (_skirmish) SyncBuildMenu();
+        var units = CommandPanel.InRank(_world.ActiveUnits.Where(u => _selected.Contains(u.Id))).ToList();
+        if (_commands.FocusKind is { } focus && units.All(u => u.Definition.Name != focus)) _commands.FocusKind = null;
+        if (units.Count == 0 && _pendingGlobalPower < 0 && _pendingPlacePower < 0 && _pendingCatapult < 0) _orders.Cancel();
+        SyncBuildPanel(_commands);
         using (SimProfiler.Time("hud console"))
         _commands.Refresh(units,UnitName,_orders.Pending,_paused,
             Enumerable.Range(0,10).Select(slot => _controlGroups.Recall(slot,LivingFriendly)).ToArray(),
@@ -1185,7 +1252,7 @@ public partial class Main : Node3D
         using (SimProfiler.Time("hud structures")) if (_skirmish)
         {
             if (!SelectedBuilders().Any()) ClearConstructionTargeting();
-            using (SimProfiler.Time("hud build panel")) _commands.RefreshConstruction(_world,units,_constructionTargeting,_constructionBuilding,PageChoices(),SelectedStructureDetails(),BuildPage);
+            using (SimProfiler.Time("hud build panel")) _commands.RefreshConstruction(_world,units,_constructionTargeting,_constructionBuilding,PageChoices(),SelectedStructureDetails());
             using (SimProfiler.Time("hud sites")) PresentConstruction();
             using (SimProfiler.Time("hud ghosts")) PresentFoundationGhosts();
             using (SimProfiler.Time("hud corruption")) PresentCorruption();
@@ -1304,10 +1371,14 @@ public partial class Main : Node3D
         if (_world == null) return;
         _focus.X = Math.Clamp(_focus.X, -_world.Navigation.Width * _world.Navigation.CellSize / 1000f, 0);
         _focus.Z = Math.Clamp(_focus.Z, 0, _world.Navigation.Height * _world.Navigation.CellSize / 1000f);
+        if (_armAt >= 0) return;
+        if (_mission is { Cinematic: false,CameraLimits: { } limits } && limits.Right > limits.Left && limits.Top > limits.Bottom)
+        { _focus.X = Math.Clamp(_focus.X,-limits.Right,-limits.Left); _focus.Z = Math.Clamp(_focus.Z,limits.Bottom,limits.Top); }
     }
 
     private void UpdateCamera()
     {
+        if (MissionScene && _mission!.CameraEnabled) return; // the script holds the camera
         _focus.Y = _world!.Navigation.PickHeight((int)(-_focus.X * 1000), (int)(_focus.Z * 1000)) / 1000f;
         _camera.Position = _focus + new Vector3(Mathf.Sin(_yaw) * _distance * 0.65f, _distance * 0.8f, Mathf.Cos(_yaw) * _distance * 0.65f);
         _camera.LookAt(_focus);

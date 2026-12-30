@@ -18,7 +18,7 @@ public partial class Main
 
     private void ConfigureSummon(UnitView view,Node3D visual,JsonElement appearance,SimUnit unit)
     {
-        if (unit.SummonedUntil < 0 || view.Player == null) return;
+        if (unit.SummonedUntil < 0 && !unit.Arrives || view.Player == null) return;
         var model = appearance.GetProperty("models")[0];
         var states = model.GetProperty("states");
         string Clip(string state) => states.EnumerateArray().First(s => s.GetProperty("name").GetString() == state)
@@ -77,6 +77,7 @@ public partial class Main
 
     private NavigationHit? GlobalGroundAt(Vector2 point)
     {
+        if (_carded >= 0) return CardedGround;
         var origin=_camera.ProjectRayOrigin(point);var direction=_camera.ProjectRayNormal(point);
         return _picker.Pick(new(-origin.X,origin.Y,origin.Z),new(-direction.X,direction.Y,direction.Z));
     }
@@ -84,8 +85,9 @@ public partial class Main
     private void ChooseGlobalPower(int slot)
     {
         if (_world == null || _observing) return;
+        if (_pendingGlobalPower == slot && _orders.Pending == OrderKind.UseGlobalPower) { CancelTargeting(); return; }
         if (!_world.CanUseGlobalPower(PlayerTeam,slot,out string reason)) { Notify(reason); return; }
-        CancelTargeting(); OpenBuildMenu(false);
+        CancelTargeting();
         _pendingGlobalPower = slot;
         _orders.Begin(OrderKind.UseGlobalPower); _dragging = false; _hud.SelectionBox = null;
         _status = _world.GlobalPower(slot,PlayerTeam)!.Name+": choose "+(_world.GlobalPower(slot,PlayerTeam)!.Kind == GlobalPowerKind.HeroicLegacy ? "a friendly hero" : "a point on the battlefield");
@@ -95,7 +97,7 @@ public partial class Main
     {
         if (_world?.GlobalPower(_pendingGlobalPower,PlayerTeam) is not {} power) { CancelTargeting(); return; }
         if (!_world.CanUseGlobalPower(PlayerTeam,power.Slot,out string reason)) { Notify(reason); CancelTargeting(); return; }
-        var ground = GlobalGroundAt(point); var target = power.Kind == GlobalPowerKind.HeroicLegacy ? UnitAt(point) : null;
+        var ground = GlobalGroundAt(point); var target = power.Kind == GlobalPowerKind.HeroicLegacy ? AimedUnit(point) : null;
         int node = ground?.Node ?? -1,x = (int)((ground?.Position.X ?? 0)*1000),z = (int)((ground?.Position.Z ?? 0)*1000);
         if (_world.GlobalTargetRefusal(PlayerTeam,power,node,x,z,target?.Id ?? -1) is { Length: > 0 } refusal) { Notify(refusal); return; }
         _world.EnqueueGlobalPower(PlayerTeam,power.Slot,node,x,z,target?.Id ?? -1);
@@ -111,11 +113,11 @@ public partial class Main
         if (!overInterface)
         {
             if (power.Kind == GlobalPowerKind.HeroicLegacy)
-                valid = _world.ValidGlobalTarget(PlayerTeam,power,-1,0,0,UnitAt(_pointerPosition)?.Id ?? -1);
+                valid = _world.ValidGlobalTarget(PlayerTeam,power,-1,0,0,AimedUnit(_pointerPosition)?.Id ?? -1);
             else if (GlobalGroundAt(_pointerPosition) is {} ground)
             {
                 valid = _world.ValidGlobalTarget(PlayerTeam,power,ground.Node,(int)(ground.Position.X*1000),(int)(ground.Position.Z*1000));
-                ShowAbilityArea(ground.Position,power.RadiusMm,valid);
+                ShowAbilityArea(ground.Position,power.RadiusMm,valid,_installModels?.Db["GlobalSpells"].Get(power.Id)?.Int("AreaOfEffectDecalType") ?? -1);
             }
         }
         _commands.UpdateCursor(OrderKind.UseGlobalPower,valid,overInterface,power.Cursor);

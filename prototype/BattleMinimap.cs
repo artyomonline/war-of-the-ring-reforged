@@ -24,6 +24,8 @@ public partial class BattleMinimap : Control
     public Color[] TeamColors { get; set; } = [];
     public IReadOnlyList<(Texture2D Icon,float X,float Z)> Markers => _markers;
     private const float MarkerSize = 12;
+    /// <summary>The sign of a place of power, larger than a well's or a pile's.</summary>
+    public Texture2D? PlaceIcon { get; set; }
 
     /// <summary>Original minimap marker for a neutral object type, or null when the source has none.</summary>
     public static string? MarkerIcon(string type) => type switch {
@@ -54,6 +56,17 @@ public partial class BattleMinimap : Control
         _fogged = null; _foggedFor = ("",-1);
     }
 
+    /// <summary>Mac fork: a missions' map drawn from the ground itself, seen from above, as the original's is.</summary>
+    public Image? Picture { get; private set; }
+    public void SetPicture(Image picture)
+    {
+        var nav = _world!.Navigation; picture.Convert(Image.Format.Rgba8); picture.Resize(nav.Width,nav.Height,Image.Interpolation.Lanczos); Picture = picture;
+        _colour = picture.GetData(); for (int i = 0; i < _colour.Length; i++) _colour[i] = i%4 == 3 ? (byte)255 : (byte)(22+233*MathF.Pow(_colour[i]/255f,.72f));
+        picture.SetData(nav.Width,nav.Height,false,Image.Format.Rgba8,_colour); _terrain = ImageTexture.CreateFromImage(picture);
+        for (int i = 0; i < _colour.Length; i += 4) { byte luma = (byte)Math.Min(255,(_colour[i]*30+_colour[i+1]*59+_colour[i+2]*11)*75/10000); _grey[i] = _grey[i+1] = _grey[i+2] = luma; _grey[i+3] = 255; }
+        _fogged = null; _mixedImage = null; _foggedFor = ("",-1); QueueRedraw();
+    }
+
     /// <summary>Build-151: the sides whose sight together keeps the terrain in colour (an observer's every player); by
     /// default the viewer's own.</summary>
     public int[]? HazeTeams { get; set; }
@@ -77,6 +90,7 @@ public partial class BattleMinimap : Control
         var mixed = System.Runtime.InteropServices.MemoryMarshal.Cast<byte,uint>(_mixed.AsSpan());
         if (_sightColumns.Length != nav.Width)
             _sightColumns = Enumerable.Range(0,nav.Width).Select(x => Math.Min(world.VisionWidth-1,x*nav.CellSize/SimWorld.VisionCellMm)).ToArray();
+        int[]? known = world.Shroud && haze.Length == 1 ? world.Vision(haze[0]).SeenTick : null; uint black = 0xff000000;
         for (int z = 0; z < nav.Height; z++)
         {
             int row = Math.Min(world.VisionHeight-1,z*nav.CellSize/SimWorld.VisionCellMm)*world.VisionWidth;
@@ -86,7 +100,7 @@ public partial class BattleMinimap : Control
                 int cell = row+_sightColumns[x];
                 bool seen = false;
                 foreach (var visible in sights) if (visible[cell] != 0) { seen = true; break; }
-                mixed[line+x] = seen ? colour[line+x] : grey[line+x];
+                mixed[line+x] = seen ? colour[line+x] : known != null && known[cell] < 0 ? black : grey[line+x];
             }
         }
         if (_mixedImage == null) { _mixedImage = Image.CreateFromData(nav.Width,nav.Height,false,Image.Format.Rgba8,_mixed); _fogged = ImageTexture.CreateFromImage(_mixedImage); }
@@ -138,24 +152,43 @@ public partial class BattleMinimap : Control
     {
         if (_world == null || _terrain == null) return;
         DrawTextureRect(Fogged ? FoggedTerrain() : _terrain,new(Vector2.Zero,Size),false);
-        foreach (var (icon,x,z) in _markers)
-            DrawTextureRect(icon,new(MapPoint(x,z)-Vector2.One*MarkerSize/2,Vector2.One*MarkerSize),false);
-        // A held place of power is ringed in its holder's colour (build-54).
-        foreach (var place in _world.PlacesOfPower.Where(p => p.Owner >= 0 && p.Owner < TeamColors.Length))
+        foreach (var (icon,x,z) in _markers) if (_world.IsExplored(ViewerTeam,(int)x,(int)z))
+            { float wide = icon == PlaceIcon ? MarkerSize*1.5f : MarkerSize; DrawTextureRect(icon,new(MapPoint(x,z)-Vector2.One*wide/2,Vector2.One*wide),false); }
+        // A held place of power is ringed in its holder's colour (build-54); not in a mission, whose original map shows its sign alone.
+        if (_world.Mission == null) foreach (var place in _world.PlacesOfPower.Where(p => p.Owner >= 0 && p.Owner < TeamColors.Length && _world.IsExplored(ViewerTeam,p.X,p.Z)))
             DrawArc(MapPoint(place.X,place.Z),MarkerSize/2+1.5f,0,MathF.Tau,24,TeamColors[place.Owner],2);
         // Buildings at their footprint's size, over the resource markers so a claimed well or pile shows its owner;
         // foundations are paler until complete.
         foreach (var (team,complete,outline) in Buildings())
         {
             var color = team < TeamColors.Length ? TeamColors[team] : new Color("ded2a5");
+            // In a recording of the original every building is one plain square of its side's colour, somewhat larger than a unit's.
+            if (Picture != null) { var middle = outline.Aggregate(Vector2.Zero,(a,b) => a+b)/outline.Length; float half = Size.X*.0145f; DrawRect(new(middle-Vector2.One*half,Vector2.One*half*2),color); continue; }
             DrawColoredPolygon(outline,complete ? color : color with { A = .5f });
             DrawPolyline([..outline,outline[0]],color.Darkened(.55f),1);
         }
         foreach (var unit in VisibleUnits())
-            DrawRect(new Rect2(MapPoint(unit.X,unit.Z)-new Vector2(1.5f,1.5f),new(3,3)),unit.Team >= 0 && unit.Team < TeamColors.Length ? TeamColors[unit.Team].Lightened(.25f) : new Color("ded2a5"));
-        if (View.Length > 2) DrawPolyline([..View.Select(p => MapPoint(p.X,p.Y)),MapPoint(View[0].X,View[0].Y)],Colors.White,1.5f);
+        {
+            float half = Picture != null ? Size.X*.011f : 1.5f; var side = unit.Team >= 0 && unit.Team < TeamColors.Length ? TeamColors[unit.Team] : new Color("ded2a5");
+            DrawRect(new Rect2(MapPoint(unit.X,unit.Z)-Vector2.One*half,Vector2.One*half*2),Picture != null ? side : side.Lightened(.25f));
+        }
+        if (View.Length == 4 && Picture != null)
+        {
+            // The original's plain rectangle: the view's middle width between its near and far edge.
+            var (a,b,c,d) = (MapPoint(View[0].X,View[0].Y),MapPoint(View[1].X,View[1].Y),MapPoint(View[2].X,View[2].Y),MapPoint(View[3].X,View[3].Y));
+            float left = (a.X+d.X)/2,right = (b.X+c.X)/2,top = (a.Y+b.Y)/2,bottom = (c.Y+d.Y)/2; DrawRect(new Rect2(Math.Min(left,right),Math.Min(top,bottom),Math.Abs(right-left),Math.Abs(bottom-top)),Colors.White,false,1.5f);
+        }
+        else if (View.Length > 2) DrawPolyline([..View.Select(p => MapPoint(p.X,p.Y)),MapPoint(View[0].X,View[0].Y)],Colors.White,1.5f);
+        // A mission's places of interest: a still gold ring, also over ground nobody has seen yet.
+        foreach (var pin in Pins)
+        {
+            var at = MapPoint(pin.X,pin.Y); float r = Size.X*.04f;
+            DrawArc(at,r,0,MathF.Tau,28,new Color("b8860f"),2.4f,true); DrawArc(at,r+.3f,0,MathF.Tau,28,new Color("f6e27a"),1.1f,true); DrawArc(at,r,MathF.PI*1.05f,MathF.PI*1.75f,10,new Color("fffbe0"),1.2f,true);
+        }
         DrawRect(new(Vector2.Zero,Size),new Color("c4aa6e"),false,1);
     }
+    /// <summary>Places a mission points out, in map millimetres.</summary>
+    public Vector2[] Pins { get; set; } = [];
 
     public IEnumerable<SimUnit> VisibleUnits() => _world!.ActiveUnits.Where(u => u.Present && _world.CanSeeUnit(ViewerTeam,u));
 

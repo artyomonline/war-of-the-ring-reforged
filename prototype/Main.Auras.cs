@@ -34,7 +34,7 @@ public partial class Main
 
             void Draw(int effect,bool source)
             {
-                if (!_elvenVisuals.TryGetValue(effect,out var data)) return;
+                if (CarryEffect(unit,effect) || !_elvenVisuals.TryGetValue(effect,out var data)) return;
                 var key = (id,effect,source); _shownAuras.Add(key);
                 if (!_auraEffects.TryGetValue(key,out var visual))
                 {

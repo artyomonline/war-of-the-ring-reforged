@@ -31,6 +31,14 @@ public sealed partial class SimWorld
         Func<int,bool>? allowed=IdleGuardEnabled(unit) ? n=>SiegeNodeAllowed(unit,n) : null;
         var path=distant || terrainDetour ? Nav(unit).FindPathToAnyDirected(start,candidates,blocked,BlockedReplanBudget,allowed)
             : Nav(unit).FindPathToAny(start,candidates,blocked,PositionSearchBudget,allowed);
+        // Friends alone seal the way: it is planned through them, and the unit slips between.
+        if(path.Count==0)
+        {
+            var foes=OccupiedNodes(unit.Id,ActiveUnits.Where(u=>Enemies(u.Team,unit.Team)).ToArray(),into: _siegeOccupied); foes.Remove(start);
+            path=distant || terrainDetour ? Nav(unit).FindPathToAnyDirected(start,candidates,foes,BlockedReplanBudget,allowed) : Nav(unit).FindPathToAny(start,candidates,foes,PositionSearchBudget,allowed);
+            if(path.Count>0) unit.SlipUntil=Tick+2*TicksPerSecond;
+            else if(distant) path=PathFromCurrentPosition(unit,nearest);
+        }
         if(path.Count==0)
         {
             // Bodies may temporarily seal every approach. Keep the order and retry; don't walk in place.
@@ -48,6 +56,22 @@ public sealed partial class SimWorld
 
     private SiegeStep WaitForSiegeSpace(SimUnit unit)
     {
+        // Mac fork: those there is no room for yet come up and wait beside the others, not where the order found them.
+        if (unit.Definition.BodyRadiusMm>350 && SiegeTarget(unit) is var aim and >=0 && ConstructionSites.TryGetValue(aim,out var besieged) && !IdleGuardEnabled(unit))
+        {
+            var (sx,sz)=SitePosition(besieged); long far=besieged.RadiusMm+7000L;
+            if (DistanceSquared(unit.X,unit.Z,sx,sz)>far*far)
+            {
+                var taken=OccupiedNodes(unit.Id); foreach(var other in ActiveUnits) if(other.Id!=unit.Id && other.Present && other.Goal>=0) taken.Add(other.Goal);
+                int start=PlanningNode(unit),spot=Nav(unit).Nearest(Math.Max(0,Navigation.Cell(sx,sz)),taken,connectedTo:start);
+                var way=spot>=0 ? Nav(unit).FindPath(start,spot) : [];
+                if(way.Count>0)
+                {
+                    RebaseCombatGround(unit); unit.Goal=spot; unit.Path=way; unit.Waypoint=0; unit.BlockedTicks=unit.AvoidanceTicks=0;
+                    unit.FreeMovement=way.All(FreeGround) && unit.TransitNode<0; unit.CombatWaiting=false; return SiegeStep.Walking;
+                }
+            }
+        }
         // A full attack perimeter is temporary congestion, not a failed order.
         RebaseCombatGround(unit); unit.Goal=-1; unit.Path.Clear(); unit.Waypoint=0;
         unit.FreeMovement=false; unit.BlockedTicks=unit.AvoidanceTicks=0; unit.CombatWaiting=true;

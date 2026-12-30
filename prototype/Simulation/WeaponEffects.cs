@@ -19,7 +19,7 @@ public sealed partial class SimWorld
         var (radius,dps) = unit.Splash(missile);
         if (radius <= 0 || dps <= 0) return;
         long radiusSquared = (long)radius*radius;
-        foreach (var victim in NearUnits(primary.X,primary.Z,radius).Where(u => u.Id != primary.Id && u.Present && u.Team >= 0 && u.Team != unit.Team
+        foreach (var victim in NearUnits(primary.X,primary.Z,radius).Where(u => u.Id != primary.Id && u.Present && u.Team >= 0 && Enemies(u.Team,unit.Team)
             && DistanceSquared(primary.X,primary.Z,u.X,u.Z) <= radiusSquared).OrderBy(u => u.Id).ToArray())
         {
             if (!victim.Present || Rules.Pair(unit.Definition.Id,victim.Definition.Id).Invincible) continue;
@@ -31,8 +31,8 @@ public sealed partial class SimWorld
                 rateAtImpact = dps*Math.Max(0,radiusSquared-distanceSquared)/radiusSquared;
                 if (rateAtImpact == 0) continue;
             }
-            long typed = rateAtImpact*Rules.DamageScale(unit.Definition,victim.Definition)/1_000_000;
-            long rate = Math.Max(0,typed-victim.ArmorMilli);
+            long rate = OriginalDamage ? Math.Max(LeastRateMilli,rateAtImpact*unit.DifficultyPpm/1_000_000-victim.ArmorMilli)*Rules.DamageScale(unit.Definition,victim.Definition)/1_000_000
+                : Math.Max(0,rateAtImpact*Rules.DamageScale(unit.Definition,victim.Definition)/1_000_000-victim.ArmorMilli);
             long damage = unit.Definition.UsesHitIntervals
                 ? unit.Definition.HitDamage(unit.Definition.Attacks[attack],hit,rate)
                 : unit.Definition.HitDamageAtRate(rate,!missile && unit.Definition.IsRanged);

@@ -28,12 +28,12 @@ public partial class Main
                 // Test fixture: the start bank cannot pay for two upgrades, a Camp and a Forge. Everything after this uses UI input.
                 bank.FoodMilli += 600_000; bank.OreMilli += 600_000; break;
             case 3: PushKey(Key.Key1); _focus = PositionOf(start.X,start.Z); UpdateCamera(); break;
-            case 5: Click(_commands.BuildButton.GetGlobalRect().GetCenter()); break;
+            case 5: break;
             case 6:
                 // Build-58: Tier 2 sits on the Advanced page (the placement smoke checks its locked buttons); the basic page lacks it.
                 _techChecks["tier2_buildings_locked_until_citadel_2"] = new[] {"BUILDING_G_ARMORY","BUILDING_G_RANGER_BARRACKS",SmokeForge}
                     .All(b => !world.CanStartBuilding(0,b,out string reason) && reason == $"Requires {Shown("BUILDING_G_TOWN_CENTER_LEVEL_2","Citadel 2")}" && PageChoices().All(c => c.Building != b))
-                    && _commands.AdvancedBuildButton.Visible == false && _buildMenu;
+                    && _commands.BuildPanel;
                 _techCampCell = VisiblePlacementCells(SmokeCamp)[0];
                 Click(_commands.ConstructionButton(SmokeCamp).GetGlobalRect().GetCenter()); break;
             case 8: Click(PlacementPoint(_techCampCell)); break;
@@ -98,7 +98,7 @@ public partial class Main
                 _techChecks["war_camp_adds_source_population"] = world.PopulationCapacity(0) == 25 && SelectedStructureDetails() is { Health: 500 } shown97 && shown97.Name == Shown("BUILDING_G_POPULATION_STRUCTURE_UPGRADE","War Camp")
                     && !_commands.UpgradeButton.Visible;
                 PushKey(Key.Key1); _focus = PositionOf(start.X,start.Z); UpdateCamera(); break;
-            case 1847: Click(_commands.AdvancedBuildButton.GetGlobalRect().GetCenter()); break;
+            case 1847: break;
             case 1848:
                 _techChecks["citadel_2_opens_tier2_buildings"] = new[] {"BUILDING_G_ARMORY","BUILDING_G_RANGER_BARRACKS",SmokeForge}
                     .All(b => _commands.ConstructionButton(b) is { Visible: true,Disabled: false });

@@ -15,7 +15,7 @@ public sealed partial class SimWorld
     public const int ForcedSiege = 1;
 
     public bool CanAttackSite(int team,int site) => ConstructionSites.TryGetValue(site,out var target)
-        && target.Team >= 0 && target.Team != team && target.Health > 0;
+        && target.Team >= 0 && Enemies(target.Team,team) && target.Health > 0;
 
     /// <summary>The building a unit is razing: its explicit target, or one acquired by attack-move or idle guarding.</summary>
     public static int SiegeTarget(SimUnit unit) => unit.Order == OrderKind.AttackStructure ? unit.OrderTarget
@@ -192,11 +192,12 @@ public sealed partial class SimWorld
         {
             int index = unit.NextHit++;
             if (site.Health <= 0 || SiegeTarget(unit) != site.Id) continue;
-            long rate = Math.Max(0,(long)unit.MeleeDamageRate-SiteRules(site).ArmorMilli);
+            long siege = (long)unit.Definition.SiegePpm*unit.SiegeAuraPpm/1_000_000;
+            long rate = OriginalDamage ? Math.Max(LeastRateMilli,(long)unit.MeleeDamageRate*unit.DifficultyPpm/1_000_000*siege/1_000_000-SiteRules(site).ArmorMilli) : Math.Max(0,(long)unit.MeleeDamageRate-SiteRules(site).ArmorMilli);
             long damage = unit.Definition.HitDamage(attack,index,rate);
             damage = PlaceDamage(unit,damage,unit.Definition.FiresProjectile(unit.AttackVariant),building: true);
             // A source siege weapon (the Huorn's, x3) and Gimli's Siege Aura (x1.5) multiply damage against buildings.
-            damage = damage*unit.Definition.SiegePpm/1_000_000*unit.SiegeAuraPpm/1_000_000;
+            if (!OriginalDamage) damage = damage*unit.Definition.SiegePpm/1_000_000*unit.SiegeAuraPpm/1_000_000;
             if (unit.Definition.FiresProjectile(unit.AttackVariant)) ReleaseSiegeProjectile(unit,site,index,damage);
             else { IgniteByMelee(unit,site,index); DamageSite(unit,site,unit.AttackVariant,index,damage,unit.AttackStartTick); }
         }
@@ -205,15 +206,17 @@ public sealed partial class SimWorld
     private void DamageSite(SimUnit? unit,ConstructionSite site,int attack,int hit,long damage,int startTick,CombatEventKind kind = CombatEventKind.Hit,int? experiencePpm = null,
         int source = -1,int sourceTeam = -1)
     {
+        if (site.Invincible || Mission is { BuildingsHurt: false }) damage = 0;
+        if (unit != null && kind == CombatEventKind.Hit && !OriginalDamage) damage = damage*unit.DifficultyPpm/1_000_000;
         var rules = SiteRules(site);
         int before = site.Health;
         site.Health = Math.Max(0,site.Health-(int)(damage > 0 ? Math.Max(1,(damage+999)/1000) : 0));
         if (unit != null) EarnHeroExperience(unit,site.Team,(before-site.Health)*1000L,building:true,experiencePpm ?? (kind==CombatEventKind.Burn ? 0 : WeaponExperiencePpm(unit,attack)));
-        site.ProgressMicroTicks = Math.Min(site.ProgressMicroTicks,(long)rules.DurationTicks*1_000_000);
         var (x,z) = SitePosition(site);
         if (unit != null)
         {
             if (before>site.Health) RecordHostileDamage(unit,site.Team,x,z,asset:true);
+            if (before>site.Health && RaisesCamp(site.Team)) RaiseCamp(site.Team,x,z,unit);
             EarnFate(unit.Team,site.Team,unit.X,unit.Z,(before-site.Health)*1000L,unit.Definition.WeaponFatePpm);
         }
         else if (ConstructionSites.TryGetValue(source,out var tower) && DefenseWeapon(tower,attack) is { } weapon)
@@ -232,10 +235,11 @@ public sealed partial class SimWorld
         { unit.Order = OrderKind.Idle; unit.OrderTarget = -1; unit.GatherPlanTick = -1; }
         EjectGarrison(site); // Build-173: a fallen tower's garrison steps out (Rings.exe 0x519f68).
         foreach (var unit in ActiveUnits.Where(u => u.InsideSite == site.Id)) { LeaveBuilding(unit); FinishGather(unit); }
+        while (site.Works.Count > 0) CancelWork(site,-1);
         Producers.Remove(site.Id);
         DropOffs.RemoveAll(d => d.Obstacle == site.Obstacle && d.Team == site.Team);
         Navigation.SetObstacle(site.Obstacle,false);
-        if (killer != null && killer.Team != site.Team) killer.KillCount++;
+        if (killer != null && Enemies(killer.Team,site.Team)) killer.KillCount++;
         if (killer != null) RecordRazed(killer.Team,site); // A surrendering bot's own demolition is no battle loss.
         else if (sourceTeam >= 0) RecordRazed(sourceTeam,site);
         DestroyedSites.Add(site.Id);
@@ -280,16 +284,16 @@ public sealed partial class SimWorld
             }
             var working = builders.Where(IsBuilding).ToArray();
             if (working.Length == 0 && !InstantBuildTeams.Contains(site.Team)) continue;
-            long perTick = 1_000_000L+(Math.Max(1,working.Length)-1L)*rules.ExtraWorkerPpm;
-            site.RepairMicroTicks += InstantBuildTeams.Contains(site.Team) ? (long)rules.DurationTicks*1_000_000 : perTick;
-            long each = (long)rules.DurationTicks*1_000_000/max;
-            int restored = (int)(site.RepairMicroTicks/Math.Max(1,each));
+            // Units.RepairRate: so many points a second from each (Rings.exe 0x45d13c), whatever the building took to raise.
+            if (InstantBuildTeams.Contains(site.Team)) { site.Health = max; site.RepairMicroTicks = 0; continue; }
+            site.RepairMicroTicks += Math.Min(working.Length,MostWorkers)*rules.RepairPerSecond*1_000_000L/TicksPerSecond;
+            int restored = (int)(site.RepairMicroTicks/1_000_000);
             if (restored <= 0) continue;
-            site.RepairMicroTicks -= restored*Math.Max(1,each);
+            site.RepairMicroTicks -= restored*1_000_000L;
             site.Health = Math.Min(max,site.Health+restored);
         }
     }
 
     private string SiegeDigest() => ":repairs:"+string.Join(';',ConstructionSites.Values.Select(s => s.RepairMicroTicks))
-        + ":siege:"+string.Join(';',Units.Select(u => $"{u.SiegePlanTick},{u.SiegeForced},{u.SiteTarget},{u.AttackMoveIgnoredSite}"));
+        + ":siege:"+string.Join(';',Units.Select(u => $"{u.Stall},{u.SlipUntil},{u.ShoveX},{u.ShoveZ},{u.ShoveUntil},{u.LateTicks},{u.HeldTicks},{u.SeekFoe},{u.SeekCell},{u.Pinned},{u.FreeTo},{u.SiegePlanTick},{u.SiegeForced},{u.SiteTarget},{u.AttackMoveIgnoredSite}"));
 }

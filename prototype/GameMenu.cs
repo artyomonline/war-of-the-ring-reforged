@@ -5,15 +5,15 @@ using Reforged.Presentation;
 /// InGame_Options and Quit_Acknowledgement screens. The Good menu frame (background_good_mainmenu) over a dimmed
 /// battlefield lists the original's Settings (Menu text 3), Exit (8006) and Resume (Continue, 4803) in the original
 /// order, under the title Main Menu (4). Settings opens the original Game Options frame (Game_Settings_Screen_G_BG)
-/// with the tabs Game (1600), Controls (1700) and Reforged, and the original Reset (9028), Apply (9029), Cancel (9000)
+/// with the tabs Game (1600), Controls (1700) and Audio, and the original Reset (9028), Apply (9029), Cancel (9000)
 /// and OK (9015): changes wait for Apply or OK, Cancel drops them. Exit asks the original question: Exit to Main Menu
-/// (9036), Exit to Windows (9037) or Cancel (9000). The original's Load, Save, Technologies, Objectives and Restart
-/// are not built yet. Build-223: the labels are the install's own where the original has them (Menu text in brackets
+/// (9036), Exit to Windows (9037) or Cancel (9000). Restart (4806) asks the original's question first. Its Technologies
+/// and Objectives are not in this menu. Build-223: the labels are the install's own where the original has them (Menu text in brackets
 /// above, tabs 1600/1700/1604, volumes 1605-1609), catalog rows (menu.*, settings.*) otherwise.
 /// Layout is in the art's own pixels, scaled with the window as the original scales its 1024x768 screens.</summary>
 public partial class GameMenu : Control
 {
-    public event Action? ResumeChosen,ExitToMainMenuChosen,ExitToWindowsChosen;
+    public event Action? ResumeChosen,SaveChosen,LoadChosen,RestartChosen,ExitToMainMenuChosen,ExitToWindowsChosen;
     /// <summary>Apply or OK on the Settings page: the new settings and the interface size in percent.</summary>
     public event Action<GameSettings,double>? SettingsApplied;
     public event Action<GameSettings>? AudioPreviewed;
@@ -23,7 +23,7 @@ public partial class GameMenu : Control
     /// <summary>The key and mouse reference on the Controls tab.</summary>
     public string ControlsText { get; set; } = "";
 
-    private enum Page { Main,Settings,Exit }
+    private enum Page { Main,Settings,Exit,Restart }
     private static readonly Color Engraved = new("e6dcc4"),Highlight = new("ffffff"),Dimmed = new("8f8268"),
         Ink = new("1c140b"),InkSoft = new("33281a"),InkDim = new("5a4a32"),Shadow = new(0,0,0,.85f),Gold = new("f2d27a");
     // Art sizes: the menu frame, the Settings frame cropped to its opaque part, and the Exit box.
@@ -33,21 +33,19 @@ public partial class GameMenu : Control
     private readonly List<(Control Control,int Size)> _fonts = [];
     private readonly List<(Control Page,Vector2 Size)> _pages = [];
     private readonly Dictionary<TextureRect,Panel> _fallbacks = [];
-    private readonly ButtonGroup _tabGroup = new(),_editionGroup = new(),_cursorSizeGroup = new(),_cameraGroup = new();
+    private readonly ButtonGroup _tabGroup = new(),_cursorSizeGroup = new(),_cameraGroup = new();
     private readonly Dictionary<GameSettings.CameraLevel,Button> _cameraLevels = [];
-    private Control _main = null!,_settings = null!,_exit = null!,_gameTab = null!,_controlsTab = null!,_reforgedTab = null!,_audioTab = null!;
-    private TextureRect _mainFrame = null!,_settingsFrame = null!,_exitFrame = null!,_capLeft = null!,_capRight = null!;
+    private Control _main = null!,_settings = null!,_exit = null!,_restart = null!,_gameTab = null!,_controlsTab = null!,_audioTab = null!;
+    private TextureRect _mainFrame = null!,_settingsFrame = null!,_exitFrame = null!,_restartFrame = null!,_capLeft = null!,_capRight = null!;
     private Button _settingsButton = null!,_exitButton = null!,_resumeButton = null!,_exitToMain = null!,_exitToWindows = null!,_exitCancel = null!;
     private Button _reset = null!,_apply = null!,_cancel = null!,_ok = null!;
-    private readonly Button[] _tabs = new Button[4];
+    private readonly Button[] _tabs = new Button[3];
     private readonly Dictionary<int,Button> _cursorSizes = [];
     private readonly HSlider[] _volumes = new HSlider[4];
     private readonly Label[] _volumeValues = new Label[4];
     private CheckBox _mute = null!;
     private Button _testVoice = null!;
     private CheckBox _playerBars = null!,_overheadBars = null!,_blood = null!,_playerSelectors = null!;
-    private readonly CheckBox[] _editions = new CheckBox[GameSettings.Editions.Length];
-    private readonly Dictionary<string,CheckBox> _options = [];
     private HSlider _interfaceScale = null!;
     private Label _scaleValue = null!,_controls = null!;
     private Page _page;
@@ -56,6 +54,17 @@ public partial class GameMenu : Control
     private GameSettings _current = new(),_draft = new();
     private double _currentScale = 100,_draftScale = 100;
 
+    private Button _saveButton = null!,_restartButton = null!,_restartYes = null!; private Label _restartAsks = null!;
+    public Button RestartButton => _restartButton;
+    public Button RestartYesButton => _restartYes;
+    /// <summary>The Restart line in the original's words: a mission by its name, a battle plainly; closed in a game of two, where one cannot begin it anew for both.</summary>
+    public void SetRestart(bool mission,bool can)
+    {
+        _restartButton.Text = mission ? MissionReport.Word(4806,"Restart Mission") : MissionReport.Word(9024,"Restart"); _restartButton.Disabled = !can;
+        _restartButton.TooltipText = can ? "" : "A game of two is begun anew from its lobby.";
+        _restartAsks.Text = mission ? MissionReport.Word(5200,"Are you sure you want to restart this mission?") : "Are you sure you want to restart this battle?";
+    }
+    public void SetCanSave(bool can) => _saveButton.Disabled = !can;
     public Button ResumeButton => _resumeButton;
     public Button SettingsButton => _settingsButton;
     public Button ExitButton => _exitButton;
@@ -74,7 +83,7 @@ public partial class GameMenu : Control
     public CheckBox OverheadBarsBox => _overheadBars;
     public CheckBox BloodBox => _blood;
     public CheckBox PlayerSelectorsBox => _playerSelectors;
-    public CheckBox EditionBox(GameSettings.Edition edition) => _editions[(int)edition];
+    public CheckBox ScaledBloodBox => _scaledBlood;
     public bool SettingsOpen => Visible && _page == Page.Settings;
     public bool ExitOpen => Visible && _page == Page.Exit;
 
@@ -87,18 +96,26 @@ public partial class GameMenu : Control
 
         _main = NewPage(MainSize); _mainFrame = Frame(_main,MainSize);
         Place(_main,Caption(GameText.T("menu.title"),17,Highlight,HorizontalAlignment.Center),88,84,195,26);
-        _settingsButton = Item(_main,GameText.T("mainmenu.settings"),228,() => ShowPage(Page.Settings));
-        _exitButton = Item(_main,GameText.T("mainmenu.exit"),265,() => ShowPage(Page.Exit));
-        _resumeButton = Item(_main,GameText.T("menu.resume"),302,() => ResumeChosen?.Invoke());
+        _saveButton = Item(_main,"Save Game",152,() => SaveChosen?.Invoke());
+        Item(_main,"Load Game",187,() => LoadChosen?.Invoke());
+        _settingsButton = Item(_main,GameText.T("mainmenu.settings"),222,() => ShowPage(Page.Settings));
+        _restartButton = Item(_main,"Restart Mission",257,() => ShowPage(Page.Restart));
+        _exitButton = Item(_main,GameText.T("mainmenu.exit"),292,() => ShowPage(Page.Exit));
+        _resumeButton = Item(_main,GameText.T("menu.resume"),327,() => ResumeChosen?.Invoke());
 
         _exit = NewPage(ExitSize); _exitFrame = Frame(_exit,ExitSize);
         _exitToMain = Item(_exit,GameText.T("menu.exit_to_main"),99,() => ExitToMainMenuChosen?.Invoke(),56,258);
-        _exitToWindows = Item(_exit,GameText.T("menu.exit_to_windows"),134,() => ExitToWindowsChosen?.Invoke(),56,258);
+        _exitToWindows = Item(_exit,"Exit Game",134,() => ExitToWindowsChosen?.Invoke(),56,258);
         _exitCancel = Item(_exit,GameText.T("button.cancel"),169,() => ShowPage(Page.Main),56,258);
+
+        _restart = NewPage(ExitSize); _restartFrame = Frame(_restart,ExitSize);
+        _restartAsks = Place(_restart,Caption("",17,Highlight,HorizontalAlignment.Center,wrap: true),62,78,246,52);
+        _restartYes = Item(_restart,"Restart",134,() => RestartChosen?.Invoke(),56,258);
+        Item(_restart,GameText.T("button.cancel"),169,() => ShowPage(Page.Main),56,258);
 
         _settings = NewPage(SettingsSize); _settingsFrame = Frame(_settings,SettingsSize);
         Place(_settings,Caption(GameText.T("mainmenu.settings"),20,Highlight,HorizontalAlignment.Center),360,70,301,34);
-        string[] tabs = [.. new[] {"game","controls","reforged","audio"}.Select(tab => GameText.T("settings.tab."+tab))];
+        string[] tabs = [.. new[] {"game","controls","audio"}.Select(tab => GameText.T("settings.tab."+tab))];
         for (int tab = 0; tab < tabs.Length; tab++)
         {
             int index = tab;
@@ -107,21 +124,24 @@ public partial class GameMenu : Control
         }
         _gameTab = Place(_settings,new Control { MouseFilter = MouseFilterEnum.Ignore },132,170,757,266);
         _controlsTab = Place(_settings,new Control { MouseFilter = MouseFilterEnum.Ignore },132,170,757,266);
-        _reforgedTab = Place(_settings,new Control { MouseFilter = MouseFilterEnum.Ignore },132,170,757,266);
         _audioTab = Place(_settings,new Control { MouseFilter = MouseFilterEnum.Ignore },132,170,757,266);
         _reset = Place(_settings,BoxButton(GameText.T("button.reset"),ResetDraft),132,448,130,34);
         _apply = Place(_settings,BoxButton(GameText.T("button.apply"),ApplyDraft),475,448,130,34);
         _cancel = Place(_settings,BoxButton(GameText.T("button.cancel"),() => ShowPage(Page.Main)),617,448,130,34);
         _ok = Place(_settings,BoxButton(GameText.T("button.ok"),() => { ApplyDraft(); ShowPage(Page.Main); }),759,448,130,34);
 
-        Place(_gameTab,Caption(GameText.T("settings.health_bars"),17,Ink),0,0,360,26);
+        Place(_gameTab,Caption(GameText.T("settings.health_bars"),17,Ink),0,0,130,26);
+        _barsOf = Place(_gameTab,BoxButton("",() => { _draft.BarsOf = (GameSettings.BarRule)(((int)_draft.BarsOf+1)%3); TellBars(); }),134,-2,226,30);
+        _barsOf.TooltipText = "Whose health bars show. Cinematic: nobody's, and no progress over buildings. Wounded only: the hurt, and the violet progress of your working buildings. Everyone: all units and buildings, and the violet progress. Hold Alt (Option) to see everyone's for a moment.";
         _playerBars = Place(_gameTab,Check(GameText.T("settings.player_bars"),GameText.T("settings.player_bars.tip"),
             on => _draft.PlayerColoredBars = on),0,32,360,34);
         _overheadBars = Place(_gameTab,Check(GameText.T("settings.overhead_bars"),GameText.T("settings.overhead_bars.tip"),
             on => _draft.OverheadBars = on),0,70,360,34);
         Place(_gameTab,Caption(GameText.T("settings.violence"),17,Ink),0,124,360,26);
         _blood = Place(_gameTab,Check(GameText.T("settings.blood"),GameText.T("settings.blood.tip"),
-            on => _draft.Blood = on),0,156,360,34);
+            on => { _draft.Blood = on; _scaledBlood.Disabled = !on; }),0,156,170,34);
+        _scaledBlood = Place(_gameTab,Check(GameText.T("settings.option.scaled_blood"),GameText.T("settings.option.scaled_blood.tip"),
+            on => _draft.ScaledBlood = on),180,156,190,34);
         Place(_gameTab,Caption(GameText.T("settings.unit_selection"),17,Ink),0,198,360,26);
         _playerSelectors = Place(_gameTab,Check(GameText.T("settings.player_selectors"),GameText.T("settings.player_selectors.tip"),
             on => _draft.PlayerColoredUnitSelectors = on),0,230,360,34);
@@ -147,6 +167,7 @@ public partial class GameMenu : Control
             button.TooltipText = GameText.T("settings.camera_distance.tip");
             _cameraLevels.Add(level,Place(_gameTab,button,400+_cameraLevels.Count*100,202,90,32));
         }
+        _buttonKeys = Place(_gameTab,Check("Letters on the buttons","The key that presses each command button, written on it. The original shows none.",on => _draft.ButtonKeys = on),400,238,357,30);
 
         string[] channels = [.. new[] {"master","music","effects","speech"}.Select(channel => GameText.T("settings.volume."+channel))];
         for (int i=0;i<channels.Length;i++)
@@ -166,29 +187,9 @@ public partial class GameMenu : Control
         _testVoice = Place(_audioTab,BoxButton(GameText.T("settings.test_speech"),() => VoicePreviewChosen?.Invoke()),470,188,215,34);
         Place(_audioTab,Caption(GameText.T("settings.audio_note"),13,InkSoft,wrap: true),0,234,757,30);
 
-        var scroll = Place(_controlsTab,new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled },0,0,757,266);
+        var scroll = Place(_controlsTab,new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled },0,40,757,226);
+        _leftClickStyle = Place(_controlsTab,Check("Left-click style","Off, as the original starts: the right button gives orders and picks the target of a power, the left gives it up. On: the left button picks the target, the right gives it up. Esc gives it up either way.",on => _draft.LeftClickStyle = on),0,0,357,30);
         _controls = Caption("",14,Ink,wrap: true); _controls.SizeFlagsHorizontal = SizeFlags.ExpandFill; scroll.AddChild(_controls);
-
-        Place(_reforgedTab,Caption(GameText.T("settings.edition"),17,Ink),0,0,360,26);
-        for (int i = 0; i < GameSettings.Editions.Length; i++)
-        {
-            var (edition,_,_) = GameSettings.Editions[i];
-            string key = "settings.edition."+edition.ToString().ToLowerInvariant(),name = GameText.T(key),description = GameText.T(key+".tip");
-            _editions[i] = Place(_reforgedTab,Check(name,"",on => { if (on) { _draft.ReforgedEdition = edition; RefreshSettings(); } }),0,32+i*66,360,30);
-            _editions[i].ButtonGroup = _editionGroup;
-            Place(_reforgedTab,Caption(description,13,InkSoft,wrap: true),58,60+i*66,300,36);
-        }
-        Place(_reforgedTab,Caption(GameText.T("settings.improvements"),17,Ink),400,0,357,26);
-        if (GameSettings.ReforgedOptions.Length == 0) Place(_reforgedTab,Caption(GameText.T("settings.no_improvements"),14,InkSoft),400,36,357,26);
-        var list = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        Place(_reforgedTab,new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled },400,32,357,234).AddChild(list);
-        foreach (var option in GameSettings.ReforgedOptions)
-        {
-            string key = option.Key;
-            var box = Check(GameText.TryT("settings.option."+key) ?? option.Name,GameText.TryT("settings.option."+key+".tip") ?? option.Description,
-                on => { if (on) _draft.CustomOn.Add(key); else _draft.CustomOn.Remove(key); });
-            _options[key] = box; list.AddChild(box);
-        }
         ShowPage(Page.Main); Visible = false;
         Resize(); GetViewport().SizeChanged += Resize;
     }
@@ -238,24 +239,26 @@ public partial class GameMenu : Control
         if (_page == Page.Settings && page != Page.Settings) AudioPreviewed?.Invoke(_current.Copy());
         if (_settingsOnly && page != Page.Settings) { _settingsOnly = false; _page = Page.Main; Visible = false; SettingsClosed?.Invoke(); return; }
         _page = page;
-        _main.Visible = page == Page.Main; _settings.Visible = page == Page.Settings; _exit.Visible = page == Page.Exit;
+        _main.Visible = page == Page.Main; _settings.Visible = page == Page.Settings; _exit.Visible = page == Page.Exit; _restart.Visible = page == Page.Restart;
         if (page != Page.Settings) return;
         _draft = _current.Copy(); _draftScale = _currentScale;
         RefreshSettings(); ShowTab(0);
     }
 
-    private void ShowTab(int tab)
+    public void ShowTab(int tab)
     {
         _tabs[tab].SetPressedNoSignal(true);
-        _gameTab.Visible = tab == 0; _controlsTab.Visible = tab == 1; _reforgedTab.Visible = tab == 2;
-        _audioTab.Visible = tab == 3;
+        _gameTab.Visible = tab == 0; _controlsTab.Visible = tab == 1; _audioTab.Visible = tab == 2;
     }
+
+    private Button _barsOf = null!; private CheckBox _buttonKeys = null!,_scaledBlood = null!,_leftClickStyle = null!; public CheckBox LeftClickBox => _leftClickStyle;
+    private void TellBars() => _barsOf.Text = _draft.BarsOf switch { GameSettings.BarRule.Hidden => "Cinematic: none",GameSettings.BarRule.Everyone => "Everyone",_ => "Wounded only" };
 
     private void RefreshSettings()
     {
         _playerBars.SetPressedNoSignal(_draft.PlayerColoredBars);
-        _overheadBars.SetPressedNoSignal(_draft.OverheadBars);
-        _blood.SetPressedNoSignal(_draft.Blood);
+        _overheadBars.SetPressedNoSignal(_draft.OverheadBars); _buttonKeys.SetPressedNoSignal(_draft.ButtonKeys); _leftClickStyle.SetPressedNoSignal(_draft.LeftClickStyle); TellBars();
+        _blood.SetPressedNoSignal(_draft.Blood); _scaledBlood.SetPressedNoSignal(_draft.ScaledBlood); _scaledBlood.Disabled = !_draft.Blood;
         _playerSelectors.SetPressedNoSignal(_draft.PlayerColoredUnitSelectors);
         _interfaceScale.SetValueNoSignal(_draftScale); _scaleValue.Text = $"{_draftScale:0}%";
         foreach (var (percent,button) in _cursorSizes) button.SetPressedNoSignal(_draft.CursorSizePercent == percent);
@@ -263,9 +266,6 @@ public partial class GameMenu : Control
         double[] volumes = [_draft.MasterVolume,_draft.MusicVolume,_draft.EffectsVolume,_draft.VoiceVolume];
         for (int i=0;i<volumes.Length;i++) { _volumes[i].SetValueNoSignal(volumes[i]); _volumeValues[i].Text = $"{volumes[i]:0}%"; }
         _mute.SetPressedNoSignal(_draft.Muted);
-        foreach (var (edition,_,_) in GameSettings.Editions) _editions[(int)edition].SetPressedNoSignal(_draft.ReforgedEdition == edition);
-        bool custom = _draft.ReforgedEdition == GameSettings.Edition.Custom;
-        foreach (var (key,box) in _options) { box.Disabled = !custom; box.SetPressedNoSignal(_draft.IsOn(key)); }
     }
 
     private void ResetDraft() { _draft = new(); _draftScale = 100; RefreshSettings(); AudioPreviewed?.Invoke(_draft.Copy()); }
@@ -362,7 +362,7 @@ public partial class GameMenu : Control
     private void ApplyArt(Func<string,Texture2D?> art)
     {
         foreach (var (frame,name) in new[] { (_mainFrame,"background_good_mainmenu"),(_settingsFrame,"game_settings_screen_g_bg"),
-            (_exitFrame,"console_dialog_quit_acknowledgement_g_box") })
+            (_exitFrame,"console_dialog_quit_acknowledgement_g_box"),(_restartFrame,"console_dialog_quit_acknowledgement_g_box") })
         {
             frame.Texture = art(name); _fallbacks[frame].Visible = frame.Texture == null;
         }
@@ -381,12 +381,10 @@ public partial class GameMenu : Control
                 button.AddThemeStyleboxOverride("hover_pressed",button.ToggleMode ? hover : pressed);
             }
         }
-        foreach (var box in _options.Values.Concat([_playerBars,_overheadBars,_blood,_playerSelectors,_mute]).Concat(_editions))
+        foreach (var box in new[] { _playerBars,_overheadBars,_blood,_scaledBlood,_playerSelectors,_buttonKeys,_leftClickStyle,_mute })
         {
             if (art("control_checkbox_checked") is { } check) { box.AddThemeIconOverride("checked",check); box.AddThemeIconOverride("checked_disabled",check); }
             if (art("control_checkbox_empty") is { } empty) { box.AddThemeIconOverride("unchecked",empty); box.AddThemeIconOverride("unchecked_disabled",empty); }
-            if (art("control_radiobutton_check1") is { } radio) { box.AddThemeIconOverride("radio_checked",radio); box.AddThemeIconOverride("radio_checked_disabled",radio); }
-            if (art("control_radiobutton_empty") is { } ring) { box.AddThemeIconOverride("radio_unchecked",ring); box.AddThemeIconOverride("radio_unchecked_disabled",ring); }
         }
         foreach (var slider in _volumes.Append(_interfaceScale))
         {

@@ -42,7 +42,9 @@ public partial class Main
     {
         // The Sandbox map is for testing: razing a side ends nothing.
         if (_outcomeShown || _sandboxMap || _world is not { MatchOver: true } world) return;
-        _outcomeShown = true;
+        _outcomeShown = true; _lockstep?.Stop(); _lockstep = null; CloseNetBox();
+        // Mac fork: the original's box and score table; the plain panel stays for watchers and automated runs.
+        if (!_observing && InstallArt.Ready && (NetMatch || !AutomatedRun)) { SetPaused(true); ShowSkirmishEnd(world.Winner >= 0 && !world.Enemies(PlayerTeam,world.Winner)); return; }
         bool won = world.Winner == PlayerTeam;
         if (_observing)
         {

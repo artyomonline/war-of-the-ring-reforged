@@ -26,7 +26,7 @@ public partial class Launcher : Control
         {
             if (Started) return false;
             var args = OS.GetCmdlineUserArgs();
-            return args.Contains("--launcher") || args.Contains("--launcher-smoke") || (GamePaths.Exported && NothingChosen);
+            return args.Contains("--launcher") || args.Contains("--launcher-smoke") || (GamePaths.Exported && NothingChosen && (GamePaths.OwnData() ?? GamePaths.MacData()) == null); // the ready package has nothing to ask
         }
     }
 
@@ -117,6 +117,7 @@ public partial class Launcher : Control
     /// folders (also under the publishers' names), a Games folder or the root of a fixed drive, and next to Reforged.</summary>
     private static string? FindInstall()
     {
+        if ((GamePaths.OwnData() ?? GamePaths.MacData()) is { } data) return data;
         string[] names = ["War of the Ring","TLOTR - War of the Ring","The Lord of the Rings - War of the Ring","LOTR War of the Ring"];
         var parents = new List<string>();
         foreach (var special in new[] { System.Environment.SpecialFolder.ProgramFilesX86,System.Environment.SpecialFolder.ProgramFiles })

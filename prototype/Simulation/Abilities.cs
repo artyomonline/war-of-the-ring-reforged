@@ -4,7 +4,7 @@ namespace Reforged.Simulation;
 /// Wind: a cast that shields nearby allies from missiles for a while) and Unsimulated (shown with its description, never
 /// usable yet). Build-59 adds the Sandbox training dummies' own buttons, not source abilities: ArmorUp (+1 armor),
 /// ArmorReset (armor 0) and Restore (full health), each instant and on the dummy itself.</summary>
-public enum AbilityKind { Heal, Fury, Immunity, Ring, Bane, Aura, SiegeAura, Ward, Unsimulated, ArmorUp, ArmorReset, Restore, ShieldBreak, Cleave, FlamingAxe, Camouflage, EagleEye, Detection, ElvenCloak, Protection, Dispel, SearingLight, EagleFletching, Morph, HealingHerbs, SavageBlow, Treeform, Sunder, Capture, Trueshot, ElvenSpeed, BlindingLight, NegateAbility, FlameShield, RainOfFire, TerrorAura, PrisonOfIce, InvisibleForce, Pestilence, TwistingInfluence, ShadowBind, ShadowWalk, MysticBlades, BloodMark, PoisonTrap, Torch, SatchelCharge, Sneak, SurpriseAttack, DarkTracking, PoisonWeapon, PoisonDart, SavageInfluence, Darkness, SprayVenom, SweepingAxe, Paralyze, FlameArrows }
+public enum AbilityKind { Heal, Fury, Immunity, Ring, Bane, Aura, SiegeAura, Ward, Unsimulated, ArmorUp, ArmorReset, Restore, ShieldBreak, Cleave, FlamingAxe, Camouflage, EagleEye, Detection, ElvenCloak, Protection, Dispel, SearingLight, EagleFletching, Morph, HealingHerbs, SavageBlow, Treeform, Sunder, Capture, Trueshot, ElvenSpeed, BlindingLight, NegateAbility, FlameShield, RainOfFire, TerrorAura, PrisonOfIce, InvisibleForce, Pestilence, TwistingInfluence, ShadowBind, ShadowWalk, MysticBlades, BloodMark, PoisonTrap, Torch, SatchelCharge, Sneak, SurpriseAttack, DarkTracking, PoisonWeapon, PoisonDart, SavageInfluence, Darkness, SprayVenom, SweepingAxe, Paralyze, FlameArrows, Horn, Might }
 [Flags] public enum StatusProtection { None = 0, Poison = 1, Stun = 2, Blind = 4, Slow = 8 }
 
 public sealed record AbilityDefinition(int Id,int Slot,string Name,string Icon,bool Passive,AbilityKind Kind,
@@ -20,8 +20,8 @@ public sealed record AbilityDefinition(int Id,int Slot,string Name,string Icon,b
     bool Purchasable = false,int PurchaseFateCost = 0,string[]? ExcludedUnits = null,int ActivateFateCost = 0,int Limit = 0,int CarryRadiusMm = 0,int FieldDurationTicks = 0,int FieldDpsMilli = 0,int BuildingDamageMilli = 0,int DamageTakenPpm = 1_000_000,int ActivateFoodCost = 0,int ActivateOreCost = 0,string? ReplacedByTechnique = null,bool Blinds = false,int PoisonFatePpm = 1_000_000)
 {
     /// <summary>A cast with a clip, toward a target (Heal) or on the spot (Ward).</summary>
-    public bool Cast => Kind is AbilityKind.Heal or AbilityKind.Ward or AbilityKind.Protection or AbilityKind.Dispel or AbilityKind.SearingLight or AbilityKind.Morph or AbilityKind.HealingHerbs or AbilityKind.SavageBlow or AbilityKind.Treeform or AbilityKind.Sunder or AbilityKind.Trueshot or AbilityKind.BlindingLight or AbilityKind.NegateAbility or AbilityKind.FlameShield or AbilityKind.RainOfFire or AbilityKind.PrisonOfIce or AbilityKind.InvisibleForce or AbilityKind.Pestilence or AbilityKind.TwistingInfluence or AbilityKind.ShadowBind or AbilityKind.BloodMark or AbilityKind.PoisonTrap or AbilityKind.Torch or AbilityKind.SatchelCharge or AbilityKind.DarkTracking or AbilityKind.PoisonDart or AbilityKind.SavageInfluence or AbilityKind.Darkness or AbilityKind.SprayVenom or AbilityKind.SweepingAxe;
-    public bool SelfCast => Kind is AbilityKind.Ward or AbilityKind.PoisonTrap or AbilityKind.SatchelCharge or AbilityKind.Morph or AbilityKind.SavageBlow or AbilityKind.Treeform or AbilityKind.Sunder or AbilityKind.BlindingLight or AbilityKind.SavageInfluence or AbilityKind.Darkness or AbilityKind.SprayVenom or AbilityKind.SweepingAxe;
+    public bool Cast => Kind is AbilityKind.Heal or AbilityKind.Ward or AbilityKind.Protection or AbilityKind.Dispel or AbilityKind.SearingLight or AbilityKind.Morph or AbilityKind.HealingHerbs or AbilityKind.SavageBlow or AbilityKind.Treeform or AbilityKind.Sunder or AbilityKind.Trueshot or AbilityKind.BlindingLight or AbilityKind.NegateAbility or AbilityKind.FlameShield or AbilityKind.RainOfFire or AbilityKind.PrisonOfIce or AbilityKind.InvisibleForce or AbilityKind.Pestilence or AbilityKind.TwistingInfluence or AbilityKind.ShadowBind or AbilityKind.BloodMark or AbilityKind.PoisonTrap or AbilityKind.Torch or AbilityKind.SatchelCharge or AbilityKind.DarkTracking or AbilityKind.PoisonDart or AbilityKind.SavageInfluence or AbilityKind.Darkness or AbilityKind.SprayVenom or AbilityKind.SweepingAxe or AbilityKind.Horn or AbilityKind.Might;
+    public bool SelfCast => Kind is AbilityKind.Horn or AbilityKind.Might or AbilityKind.Ward or AbilityKind.PoisonTrap or AbilityKind.SatchelCharge or AbilityKind.Morph or AbilityKind.SavageBlow or AbilityKind.Treeform or AbilityKind.Sunder or AbilityKind.BlindingLight or AbilityKind.SavageInfluence or AbilityKind.Darkness or AbilityKind.SprayVenom or AbilityKind.SweepingAxe;
     public bool GroundTarget => Kind is AbilityKind.Dispel or AbilityKind.SearingLight or AbilityKind.NegateAbility or AbilityKind.RainOfFire or AbilityKind.InvisibleForce or AbilityKind.Pestilence or AbilityKind.ShadowWalk;
     public bool BuildingTarget => Kind is AbilityKind.Capture or AbilityKind.Torch;
     public bool EnemyTarget => Kind is AbilityKind.Trueshot or AbilityKind.PrisonOfIce or AbilityKind.TwistingInfluence or AbilityKind.DarkTracking or AbilityKind.PoisonDart;
@@ -92,7 +92,7 @@ public sealed record AbilityDefinition(int Id,int Slot,string Name,string Icon,b
     }
 }
 
-public enum AbilityEventKind { Start, Heal, Cancel, Complete, RingOn, RingOff, Ward, Armor, CamouflageOn, CamouflageOff, Protection, Dispel, SearingLight, SearEnd, MorphEffect, Morph, SavageBlow, Knockback, Treeform, TreeformEnd, Dazed, Sunder, Capture, Trueshot, ElvenSpeed, BlindingLight, NegateAbility, FlameShield, RainOfFire, FireImpact, PrisonOfIce, InvisibleForce, Pestilence, Poisoned, Converted, ShadowBind, ShadowWalkDepart, ShadowWalkArrive, BloodMark, BloodField, TrapDropped, TrapSprung, SatchelDropped, SatchelBlast, SneakOn, SneakOff, Tracked, EvilUpgrade }
+public enum AbilityEventKind { Start, Heal, Cancel, Complete, RingOn, RingOff, Ward, Armor, CamouflageOn, CamouflageOff, Protection, Dispel, SearingLight, SearEnd, MorphEffect, Morph, SavageBlow, Knockback, Treeform, TreeformEnd, Dazed, Sunder, Capture, Trueshot, ElvenSpeed, BlindingLight, NegateAbility, FlameShield, RainOfFire, FireImpact, PrisonOfIce, InvisibleForce, Pestilence, Poisoned, Converted, ShadowBind, ShadowWalkDepart, ShadowWalkArrive, BloodMark, BloodField, TrapDropped, TrapSprung, SatchelDropped, SatchelBlast, SneakOn, SneakOff, Tracked, EvilUpgrade, Horn, Might }
 public sealed record AbilityEvent(int Tick,AbilityEventKind Kind,int Unit,int Target,int Slot,long HealthMilli = 0,int X = 0,int Y = 0,int Z = 0);
 
 public sealed partial class SimWorld
@@ -104,13 +104,13 @@ public sealed partial class SimWorld
     public void EnqueueAbility(int team,IEnumerable<int> units,int slot,int target)
     {
         if (slot is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(slot));
-        Commands.Add(new(Tick,_sequence++,team,units.Distinct().Order().ToArray(),-1,target,OrderKind.UseAbility,AbilitySlot:slot));
+        Submit(new(Tick,_sequence,team,units.Distinct().Order().ToArray(),-1,target,OrderKind.UseAbility,AbilitySlot:slot));
     }
 
     /// <summary>Kingsfoil: a living ally below the health limit. Guardian Wind is cast on the spot: the caster itself.</summary>
     public bool ValidAbilityTarget(SimUnit caster,AbilityDefinition ability,SimUnit target)
         => ability.SelfCast ? target.Id == caster.Id && caster.Present
-            : ability.EnemyTarget ? target.Present && target.Team != caster.Team && CanSeeUnit(caster.Team,target) && EvilTargetAllowed(ability,target)
+            : ability.EnemyTarget ? target.Present && Enemies(target.Team,caster.Team) && CanSeeUnit(caster.Team,target) && EvilTargetAllowed(ability,target)
             : ability.Kind is AbilityKind.Protection or AbilityKind.FlameShield or AbilityKind.BloodMark ? target.Present && target.Team == caster.Team && target.Team >= 0
             : ability.Kind == AbilityKind.ShadowBind ? target.Present && target.Team == caster.Team && target.Team >= 0 && ShadowBindAllowed(caster,ability,target)
             : ability.Kind is not (AbilityKind.Heal or AbilityKind.HealingHerbs) ? false
@@ -266,7 +266,7 @@ public sealed partial class SimWorld
         else if (unit.Target >= 0) ReleaseCombat(unit);
         unit.AutoEngage = false;
         // Ringsight: a side with a Frodo-type detector near him keeps him in view and may keep fighting him.
-        foreach (var enemy in ActiveUnits.Where(u => u.Team != unit.Team && u.Present && u.Target == unit.Id && !CanSeeUnit(u.Team,unit)).ToArray())
+        foreach (var enemy in ActiveUnits.Where(u => Enemies(u.Team,unit.Team) && u.Present && u.Target == unit.Id && !CanSeeUnit(u.Team,unit)).ToArray())
             if (enemy.Order is OrderKind.Attack or OrderKind.ForceAttack && enemy.OrderTarget == unit.Id)
                 Apply(new(Tick,sequence,enemy.Team,[enemy.Id],-1,Kind:OrderKind.Stop));
             else ReleaseCombat(enemy);

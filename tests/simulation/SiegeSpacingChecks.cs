@@ -36,9 +36,9 @@ static class SiegeSpacingChecks
         foreach(var a in world.Units.Where(u=>u.Present))
         foreach(var b in world.Units.Where(u=>u.Present && u.Id>a.Id))
         {
-            if(SimWorld.BodiesOverlap(a,b)) throw new Exception("siege spacing bodies overlap");
+            if(world.BodiesOverlap(a,b)) throw new Exception("siege spacing bodies overlap");
             var p=MovementPlayback.Sample(a.Movement,.5); var q=MovementPlayback.Sample(b.Movement,.5);
-            if((p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)<Math.Pow(SimWorld.BodySeparation(a,b),2)-4)
+            if((p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)<Math.Pow(world.BodySeparation(a,b),2)-4)
                 throw new Exception("siege spacing bodies cross during playback");
         }
     }

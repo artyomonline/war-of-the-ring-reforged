@@ -210,6 +210,17 @@ public static class PackModelRules
                 ["inside_ticks"] = InsideTicks, ["animations"] = WorkerAnimations(resolver,faction.Worker),
             };
         }
+        // The Dwarves' worker is the Human one in all but looks (the campaign fields it).
+        workers["UNIT_G_DWARVEN_WORKER"] = new JsonObject
+        {
+            ["food_capacity"] = workers["UNIT_G_HUMAN_WORKER"]!["food_capacity"]!.DeepClone(), ["ore_capacity"] = workers["UNIT_G_HUMAN_WORKER"]!["ore_capacity"]!.DeepClone(),
+            ["raw_ore_load"] = RawOreLoad, ["inside_ticks"] = InsideTicks, ["animations"] = WorkerAnimations(resolver,"UNIT_G_DWARVEN_WORKER"),
+        };
+        workers["UNIT_G_ELVEN_WORKER"] = new JsonObject
+        {
+            ["food_capacity"] = workers["UNIT_G_HUMAN_WORKER"]!["food_capacity"]!.DeepClone(), ["ore_capacity"] = workers["UNIT_G_HUMAN_WORKER"]!["ore_capacity"]!.DeepClone(),
+            ["raw_ore_load"] = RawOreLoad, ["inside_ticks"] = InsideTicks, ["animations"] = WorkerAnimations(resolver,"UNIT_G_ELVEN_WORKER"),
+        };
         return new JsonObject
         {
             ["format_version"] = 2, ["ticks_per_second"] = 20, ["workers"] = workers,
@@ -220,7 +231,7 @@ public static class PackModelRules
 
     // ---- skirmish.construction: skirmish_construction ---------------------------------------------------------
 
-    private const int CorruptionRadiusMm = 25000;
+    private const int CorruptionRadiusMm = 16000;
     private const string CorruptionAdapter = "The source flags the buildings that create corruption (War Post) and those that need it, and stores no radius; the radius is the Good Citadel building radius (25 m). The start Goblin Hovel (start_creators, only while it is the building the map started with) corrupts the same radius, since nothing else could be built at the start. A building needs its origin cell on corrupted ground.";
     private const string PlacementAdapter = "Footprints use source building passability (PATHING_CATEGORY_BUILDING) and current walker clearance under the oriented-collision box, no rotation. MustBePlacedNearOtherBuildings uses center distance to completed buildings within their MaxRadiusAllowingNewBuildings. An upgraded building keeps the footprint it was placed with (Citadel levels share one box; the War Camp box is 1 cm wider than the Camp).";
     private const string Slavemaster = "UNIT_E_GOBLIN_SLAVE_MASTER";
@@ -240,8 +251,9 @@ public static class PackModelRules
         {
             ["name"] = name, ["display_name"] = DisplayName(name,record), ["food_cost"] = V(record,"CostFood"), ["ore_cost"] = V(record,"CostOre"),
             ["duration_ticks"] = Math.Max(1,FloorDiv(I(record,"BuildTime")+49,50)), ["max_health"] = V(record,"MaxHealth"),
-            ["food_refund_ppm"] = Ppm(F(record,"RefundFoodPct")), ["ore_refund_ppm"] = Ppm(F(record,"RefundOrePct")),
+            ["food_refund_ppm"] = Ppm(F(record,"RefundFoodPct")), ["ore_refund_ppm"] = Ppm(F(record,"RefundOrePct")), ["food_refund_built_ppm"] = Ppm(F(record,"RefundFoodPctConstructed")), ["ore_refund_built_ppm"] = Ppm(F(record,"RefundOrePctConstructed")),
             ["extra_worker_ppm"] = Ppm(F(variables,"AddlWorkerBuildFactor")), ["initial_health_ppm"] = Ppm(F(variables,"BldgInitialHealthPct")),
+            ["repair_rate"] = (int)F(Named(db["Units"],"UNIT_G_DWARVEN_WORKER"),"RepairRate"),
             ["prerequisites"] = Strings(Enumerable.Range(1,3).Select(i => I(record,$"BuildingRequired{i}")).Where(b => b >= 0).Select(b => ById(db["Buildings"],b).Name)),
         };
     }
@@ -343,7 +355,7 @@ public static class PackModelRules
                 ["selection_radius_mm"] = Round(F(record,"SelectionRingRadius")*1000), ["sight_mm"] = Times(record,"SightRange",1000),
             };
         }
-        string[] order = [.. SkirmishCatalog.ConstructionOrder, .. SkirmishCatalog.EvilConstructionOrder, SkirmishCatalog.EvilWarpost];
+        string[] order = [.. SkirmishCatalog.ConstructionOrder, .. SkirmishCatalog.EvilConstructionOrder, SkirmishCatalog.EvilWarpost, .. SkirmishCatalog.CampaignBuildings];
         var resource = SkirmishCatalog.Factions.SelectMany(f => new[] { f.Food,f.Ore }).ToHashSet();
         var placeable = new JsonObject();
         foreach (string name in order.Where(n => !resource.Contains(n)))
@@ -372,7 +384,7 @@ public static class PackModelRules
         };
         var palettes = new JsonObject
         {
-            ["UNIT_G_HUMAN_WORKER"] = Strings(SkirmishCatalog.ConstructionOrder), ["UNIT_E_GOBLIN_SLAVE"] = Strings(SkirmishCatalog.EvilConstructionOrder),
+            ["UNIT_G_HUMAN_WORKER"] = Strings(SkirmishCatalog.ConstructionOrder), ["UNIT_G_DWARVEN_WORKER"] = Strings(SkirmishCatalog.ConstructionOrder), ["UNIT_G_ELVEN_WORKER"] = Strings(SkirmishCatalog.ConstructionOrder), ["UNIT_E_GOBLIN_SLAVE"] = Strings(SkirmishCatalog.EvilConstructionOrder),
             [Slavemaster] = Strings([SkirmishCatalog.EvilWarpost]),
         };
         var upgrades = new JsonObject();

@@ -281,12 +281,11 @@ public partial class Main
             case 227: CaptureMenu("controls"); break;
             case 228: Click(_gameMenu.TabButton(2).GetGlobalRect().GetCenter()); break;
             case 230:
-                _commandChecks["menu_reforged_tab"] = _gameMenu.EditionBox(GameSettings.Edition.Reforged).IsVisibleInTree()
-                    && _gameMenu.EditionBox(GameSettings.Edition.Reforged).ButtonPressed && _settings.ReforgedEdition == GameSettings.Edition.Reforged;
-                CaptureMenu("reforged"); break;
-            case 231: Click(_gameMenu.EditionBox(GameSettings.Edition.Custom).GetGlobalRect().GetCenter()); Click(_gameMenu.OkButton.GetGlobalRect().GetCenter()); break;
+                _commandChecks["menu_audio_tab"] = _gameMenu.TabButton(2).ButtonPressed && !_gameMenu.PlayerBarsBox.IsVisibleInTree();
+                Click(_gameMenu.TabButton(0).GetGlobalRect().GetCenter()); break;
+            case 231: Click(_gameMenu.ScaledBloodBox.GetGlobalRect().Position+_gameMenu.ScaledBloodBox.Size*new Vector2(.1f,.5f)); Click(_gameMenu.OkButton.GetGlobalRect().GetCenter()); break;
             case 233:
-                _commandChecks["menu_ok_applies_and_returns"] = _settings.ReforgedEdition == GameSettings.Edition.Custom && _gameMenu.Visible && !_gameMenu.SettingsOpen;
+                _commandChecks["menu_ok_applies_and_returns"] = !_settings.ScaledBlood && _gameMenu.Visible && !_gameMenu.SettingsOpen;
                 Click(_gameMenu.ExitButton.GetGlobalRect().GetCenter()); break;
             case 235:
                 _commandChecks["menu_exit_asks"] = _gameMenu.ExitOpen && !_gameMenu.ExitToMainMenuButton.Disabled;

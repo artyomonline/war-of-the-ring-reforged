@@ -14,7 +14,7 @@ using System.Text.Json;
 /// volcanoes. Light, haze and the camera's sway are the prototype's own.</summary>
 public partial class MenuScene : Node3D
 {
-    private static readonly Color EvilRed = new("b90000");
+    private static readonly Color EvilRed = new("5e0a06");
     private Camera3D _camera = null!;
     private Vector3 _eye,_target;
     private double _time;
@@ -35,7 +35,7 @@ public partial class MenuScene : Node3D
         await AnimateArmy(scene,presentation,step);
         await step("loading.fires",.9f);
         AddChild(Environment(art.MenuSky));
-        var sun = new DirectionalLight3D { LightColor = new Color("ffc29a"),LightEnergy = .95f,ShadowEnabled = true,
+        var sun = new DirectionalLight3D { LightColor = new Color("d08a6a"),LightEnergy = .20f,ShadowEnabled = true,
             RotationDegrees = new Vector3(-38,-128,0),DirectionalShadowMaxDistance = 160 };
         AddChild(sun);
         // The fire joints are bones of the skinned models: each glow rides a bone attachment.
@@ -49,13 +49,14 @@ public partial class MenuScene : Node3D
                     : name.StartsWith("J_Fire_Billow") || name.StartsWith("J_Attach_Model_Lava") ? (new Color("ff6020"),2.5f,16) : null;
                 if (fire is not { } glow) continue;
                 var attachment = new BoneAttachment3D { BoneName = name }; skeleton.AddChild(attachment);
-                var light = new OmniLight3D { LightColor = glow.Color,LightEnergy = glow.Energy,OmniRange = glow.Range,ShadowEnabled = false };
-                attachment.AddChild(light); _fires.Add((light,glow.Energy,(float)GD.RandRange(0,Mathf.Tau)));
+                var light = new OmniLight3D { LightColor = glow.Color,LightEnergy = glow.Energy*.35f,OmniRange = glow.Range,ShadowEnabled = false };
+                attachment.AddChild(light); _fires.Add((light,glow.Energy*.35f,(float)GD.RandRange(0,Mathf.Tau)));
             }
         // CamWayPt 6 is source (50.06, 1.80) at 10.4 m, Godot (-50.06, 10.43, 1.8); the eye stands 8 m behind it, 3.5 m up.
-        _eye = new Vector3(-50f,14f,-6f);
-        _target = new Vector3(-47.6f,12f,104f);
-        _camera = new Camera3D { Fov = 46,Near = .2f,Far = 900,Current = true }; AddChild(_camera);
+        // Mac fork: the waypoint's words are its eye and the point it looks at, and every camera of the original opens half a radian.
+        _eye = new Vector3(-50.06f,10.43f,1.8f);
+        _target = new Vector3(-58.39f,0,90.81f);
+        _camera = new Camera3D { Fov = 28.65f,Near = .2f,Far = 900,Current = true }; AddChild(_camera);
         PlaceCamera();
     }
 
@@ -103,6 +104,8 @@ public partial class MenuScene : Node3D
             {
                 player.Deterministic = true;
                 player.GetAnimation(clip).LoopMode = Animation.LoopModeEnum.Linear;
+                // Mac fork: part of the host cheers, as in the original's menu.
+                if (random.Next(3) == 0 && player.GetAnimationList().FirstOrDefault(a => a.Contains("Victorious",StringComparison.OrdinalIgnoreCase)) is { } cheer) { clip = cheer; player.GetAnimation(clip).LoopMode = Animation.LoopModeEnum.Linear; }
                 player.Play(clip); player.Seek(random.NextDouble()*player.CurrentAnimationLength,true);
                 player.SpeedScale = (float)(.9+random.NextDouble()*.2);
             }
@@ -112,17 +115,33 @@ public partial class MenuScene : Node3D
         GD.Print($"Menu army: {AnimatedUnits} soldiers from {templates.Count} models, {fromInstall} built from the install");
     }
 
+    /// <summary>The original's red sky behind drifting black clouds, from its own cloud map.</summary>
+    private const string RedSky = """
+        shader_type sky;
+        uniform sampler2D clouds : source_color, filter_linear_mipmap, repeat_enable;
+        void sky() {
+            vec3 d = EYEDIR; float up = max(d.y, 0.0); vec2 p = d.xz / (abs(d.y + 0.03) + 0.24);
+            float a = texture(clouds, p * 0.16 + vec2(TIME * 0.004, 0.0)).r, b = texture(clouds, p * 0.37 - vec2(TIME * 0.006, TIME * 0.002)).r;
+            float lit = smoothstep(0.02, 0.45, a * 0.65 + b * 0.35);
+            COLOR = mix(vec3(0.010, 0.002, 0.002), vec3(0.30, 0.018, 0.008), lit) * mix(1.25, 0.7, smoothstep(0.0, 0.5, up));
+        }
+        """;
+
     private static WorldEnvironment Environment(string? sky)
     {
         var environment = new Godot.Environment { BackgroundMode = Godot.Environment.BGMode.Color,BackgroundColor = new Color("2a160c"),
-            AmbientLightSource = Godot.Environment.AmbientSource.Color,AmbientLightColor = new Color("8c6a5c"),AmbientLightEnergy = .5f,
-            FogEnabled = true,FogLightColor = new Color("6e3a1e"),FogDensity = .0045f,FogSkyAffect = .35f,
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,AmbientLightColor = new Color("8c4a34"),AmbientLightEnergy = .16f,
+            FogEnabled = true,FogLightColor = new Color("3a0a04"),FogDensity = .0025f,FogSkyAffect = 0,
             TonemapMode = Godot.Environment.ToneMapper.Filmic,TonemapExposure = 1.05f };
         if (sky != null && InstallFiles.Exists(sky))
         {
             using var image = InstallFiles.LoadImage(sky);
             environment.BackgroundMode = Godot.Environment.BGMode.Sky;
-            environment.Sky = new Sky { SkyMaterial = new PanoramaSkyMaterial { Panorama = ImageTexture.CreateFromImage(image) } };
+            if (InstallArt.File("InterfaceTextures/Menu/Cloud_Map_Main_Menu_RED.dds") is { } clouds)
+            {
+                var material = new ShaderMaterial { Shader = new Shader { Code = RedSky } }; material.SetShaderParameter("clouds",clouds); environment.Sky = new Sky { SkyMaterial = material };
+            }
+            else environment.Sky = new Sky { SkyMaterial = new PanoramaSkyMaterial { Panorama = ImageTexture.CreateFromImage(image) } };
             environment.AmbientLightSource = Godot.Environment.AmbientSource.Color;
         }
         return new WorldEnvironment { Environment = environment };
@@ -144,8 +163,8 @@ public partial class MenuScene : Node3D
     private void PlaceCamera()
     {
         float sway = Mathf.Sin((float)_time*.07f);
-        var eye = _eye+new Vector3(sway*3f,Mathf.Sin((float)_time*.05f)*.6f,0);
-        _camera.LookAtFromPosition(eye,_target+new Vector3(sway*-4f,0,0),Vector3.Up);
+        var eye = _eye+new Vector3(sway*.5f,Mathf.Sin((float)_time*.05f)*.15f,0);
+        _camera.LookAtFromPosition(eye,_target+new Vector3(sway*-1f,0,0),Vector3.Up); if (_camera.Fov < 30) return;
         var viewport = GetViewport()?.GetVisibleRect().Size ?? new Vector2(16,9);
         float halfWidth = Mathf.Tan(Mathf.DegToRad(_camera.Fov)/2)*viewport.X/Math.Max(1,viewport.Y);
         _camera.RotateY(-Mathf.Atan((.5f-TowerAcross)*2*halfWidth));

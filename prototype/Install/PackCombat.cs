@@ -14,6 +14,10 @@ namespace Reforged.Install;
 /// tools/combat_fingerprint.py's.</summary>
 public sealed partial class PackCombat
 {
+    /// <summary>Mac build: retail 1.00.0010 has no DetectorType columns; its InvisibilityType is "the category of
+    /// cloaking/detection" and serves both. 1.01.0011 splits them.</summary>
+    private static string DetectorColumn(LqrRecord unit,int n) => unit.Table.HasColumn("DetectorType"+n) ? "DetectorType"+n : "InvisibilityType"+n;
+
     private readonly LqrDatabase _db;
     private readonly ModelResolver _resolver;
     private readonly string _root;
@@ -312,7 +316,8 @@ public sealed partial class PackCombat
         long total = 0;
         for (int level = 2; level <= I(unit,"MaxExperienceLevel"); level++)
         {
-            total += Quantize(unit[$"ExperienceLevel{level}Threshold"]);
+            long step = Quantize(unit[$"ExperienceLevel{level}Threshold"]); if (step <= 0) return null; // a campaign hero without a ladder
+            total += step;
             levels.Add(new JsonObject
             {
                 ["Level"] = level, ["ExperienceMilli"] = total, ["HitPoints"] = V(unit,$"ExperienceLevel{level}HitpointsModifier"),
@@ -500,7 +505,7 @@ public sealed partial class PackCombat
         Trace(SkeletonFile(referenceModel));
         var units = new List<JsonObject>();
         var abilitySounds = new List<int>();
-        foreach (string name in roster)
+        foreach (string name in roster) try
         {
             var unit = Named(T("Units"),name);
             bool ranged = SkirmishCatalog.RangedUnits.Contains(name);
@@ -517,14 +522,23 @@ public sealed partial class PackCombat
             Trace(SkeletonFile(model));
             var states = States(model);
             var events = Events(model);
-            var state = states.First(s => s["name"] as string == (ranged ? "UNIT_ANIM_STATE_ATTACK_MISSILE_01" : "UNIT_ANIM_STATE_ATTACK_MELEE_01"));
+            var standing = states.First(s => s["name"] as string == "UNIT_ANIM_STATE_IDLE");
+            // Mac fork: a riderless horse has no blow of its own; it stands through one that does nothing.
+            var state = states.FirstOrDefault(s => s["name"] as string == (ranged ? "UNIT_ANIM_STATE_ATTACK_MISSILE_01" : "UNIT_ANIM_STATE_ATTACK_MELEE_01"));
+            bool harmless = state == null || !ranged && !Positive(state).Any(c => EventIndices(c).Any(i => Name(events[i]) == "melee_hit"));
             var durations = Durations(skeleton);
-            var positive = Positive(state).ToList();
+            var positive = harmless ? [] : Positive(state!).ToList();
             var released = positive.Where(c => !ranged || EventIndices(c).Any(i => Name(events[i]) == "missile_release")).ToList();
             var skipped = positive.Where(c => !released.Contains(c)).Select(c => c["clip_name"] as string);
             var choices = new JsonArray([.. released.Select(c => (JsonNode?)AttackChoice(c,events,durations[(string)c["clip_name"]!],ranged ? "missile_release" : "melee_hit"))]);
             var meleeWeapon = ById(T("Weapons"),I(unit,"MeleeWeapon"));
-            var meleeState = states.First(s => s["name"] as string == "UNIT_ANIM_STATE_ATTACK_MELEE_01");
+            if (harmless)
+            {
+                string still = (string)Positive(standing).First()["clip_name"]!; long ticks = Math.Max(20,Ticks(PyDecimal.Of(durations[still])*PyDecimal.Of(20)));
+                choices.Add(new JsonObject { ["Clip"] = still, ["Weight"] = 1, ["DurationTicks"] = ticks, ["SourceDurationSeconds"] = durations[still],
+                    ["Hits"] = new JsonArray(new JsonObject { ["Tick"] = ticks/2, ["Scale"] = 1_000_000, ["SourceEvent"] = 0, ["SourceFraction"] = .5, ["Joint"] = null }) });
+            }
+            var meleeState = states.FirstOrDefault(s => s["name"] as string == "UNIT_ANIM_STATE_ATTACK_MELEE_01") ?? standing;
             if (ranged)
                 foreach (var c in Positive(meleeState))
                 {
@@ -549,7 +563,7 @@ public sealed partial class PackCombat
                 ["MaxAttackers"] = V(unit,"MaxUnitsAttacking"), ["Composition"] = V(unit,"CompositionType"), ["WeaponId"] = weapon.Id, ["WeaponName"] = weapon.Name,
                 ["Hero"] = B(unit,"IsHero"), ["Experience"] = Experience(unit),
                 ["WeaponExperiencePpm"] = Quantize(weapon["ExperienceModifier"],1_000_000), ["MeleeWeaponExperiencePpm"] = Quantize(meleeWeapon["ExperienceModifier"],1_000_000),
-                ["DpsMilli"] = Quantize(weapon["CuttingDamagePerSecond"]), ["SourceRangeMm"] = Quantize(weapon["MaximumRange"]),
+                ["DpsMilli"] = harmless ? 0 : Quantize(weapon["CuttingDamagePerSecond"]), ["SourceRangeMm"] = Quantize(weapon["MaximumRange"]),
                 ["ReachMm"] = ranged ? Quantize(weapon["MaximumRange"]) : 2000, ["ReadyClip"] = readyClip, ["Attacks"] = choices,
                 ["MinimumRangeMm"] = ranged ? Quantize(weapon["MinimumRange"]) : 0, ["ProjectileSpeedMmPerSecond"] = ranged ? 25000 : 0,
                 ["MeleeDpsMilli"] = ranged ? Quantize(meleeWeapon["CuttingDamagePerSecond"]) : 0, ["MeleeReachMm"] = 2000,
@@ -562,22 +576,24 @@ public sealed partial class PackCombat
                 ["GetUpClip"] = StateClip(model,34,durations).Clip, ["GetUpTicks"] = StateClip(model,34,durations).Ticks,
                 ["CriticallyKillable"] = B(unit,"CanBeCriticallyKilled"), ["CriticalWeapon"] = B(weapon,"CanCriticallyKill"),
                 ["CriticalMeleeWeapon"] = B(meleeWeapon,"CanCriticallyKill"),
-                ["DetectionMask"] = new[] { I(unit,"DetectorType1"),I(unit,"DetectorType2") }.Distinct().Where(d => d >= 0).Sum(d => 1L << d),
+                ["DetectionMask"] = new[] { I(unit,DetectorColumn(unit,1)),I(unit,DetectorColumn(unit,2)) }.Distinct().Where(d => d >= 0).Sum(d => 1L << d),
                 ["SiegePpm"] = B(weapon,"IsSiege") ? Quantize(weapon["SiegeMultiplier"],1_000_000) : 1_000_000,
                 ["SplashRadiusMm"] = Quantize(weapon["AreaOfEffectRange"]), ["SplashDpsMilli"] = Quantize(weapon["AreaOfEffectDamage"]),
                 ["FirePpmPerSecond"] = ranged ? 0 : Quantize(meleeWeapon["FireDamagePerSecond"],1_000_000), ["CanGarrison"] = B(unit,"CanEnterWatchtower"),
+                ["TurnDegrees"] = V(unit,"MaxTurnAngle"),
             };
             foreach (var (key,value) in DemoBodyTuning(name,radius,bodyHeight)) entry[key] = value?.DeepClone();
             entry["AttackGapMm"] = ranged ? 0 : Quantize(weapon["MaximumRange"]);
             entry["Source"] = new JsonObject
             {
-                ["Unit"] = unit.Name, ["ModelId"] = Py(model["id"]), ["ModelFile"] = Py(model["file"]), ["StateId"] = Py(state["id"]),
+                ["Unit"] = unit.Name, ["ModelId"] = Py(model["id"]), ["ModelFile"] = Py(model["file"]), ["StateId"] = Py((state ?? standing)["id"]),
                 ["SkippedAttackClips"] = new JsonArray([.. skipped.Select(c => (JsonNode?)c)]), ["Weapon"] = Values(weapon), ["Locomotion"] = motion,
                 ["Collision"] = bodySource, ["MeleeWeaponId"] = meleeWeapon.Id, ["MeleeWeaponName"] = meleeWeapon.Name, ["MeleeWeapon"] = Values(meleeWeapon),
                 ["MeleeStateId"] = Py(meleeState["id"]), ["MaxTurnAngleDegrees"] = V(unit,"MaxTurnAngle"),
             };
             units.Add(entry);
         }
+        catch (Exception error) when (SkirmishCatalog.CampaignUnits.Contains(name)) { throw new InvalidOperationException(name+": "+error.Message+error.StackTrace,error); }
         var ids = units.Select(u => Int(u["Id"])).ToHashSet();
         var pairs = new JsonArray();
         var seen = new HashSet<(int,int)>();

@@ -65,7 +65,7 @@ public partial class Main
     private void CommandSandboxPlayer(int team)
     {
         if (!_sandboxMap || team == PlayerTeam || !SandboxMapTeams.Contains(team)) return;
-        ClearConstructionTargeting(); _orders.Cancel(); _buildMenu = false; _dragging = false; _hud.SelectionBox = null;
+        ClearConstructionTargeting(); _orders.Cancel(); _dragging = false; _hud.SelectionBox = null;
         _sandboxMapGroups[PlayerTeam] = _controlGroups;
         _humanTeam = team; _commands.PlayerTeam = team;
         PlayFactionMusic();

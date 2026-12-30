@@ -104,10 +104,10 @@ public sealed partial class SimWorld
         if (!ClearCombatStep(unit,x,y,z,spreading)) return false;
         foreach (var other in Grid.AlongMovement(unit.X,unit.Z,x,z,unit.Definition.BodyRadiusMm+Grid.MaxBodyRadiusMm,_groundStepNeighbors))
         {
-            if (other.Id==unit.Id || !other.Present) continue;
-            static bool Near(SimUnit unit,int x,int y,int z,SimUnit other,int ax,int ay,int az,int bx,int by,int bz)
+            if (other.Id==unit.Id || !other.Present || Leaves(unit,other,x,z)) continue; int room = Room(unit,other); if (room == 0) continue;
+            bool Near(SimUnit unit,int x,int y,int z,SimUnit other,int ax,int ay,int az,int bx,int by,int bz)
                 => Math.Min(unit.Y,y) < Math.Max(ay,by)+other.Definition.BodyHeightMm && Math.Min(ay,by) < Math.Max(unit.Y,y)+unit.Definition.BodyHeightMm
-                && IntegerMotion.SegmentsNear(unit.X,unit.Z,x,z,ax,az,bx,bz,BodySeparation(unit,other));
+                && IntegerMotion.SegmentsNear(unit.X,unit.Z,x,z,ax,az,bx,bz,room);
             if (Near(unit,x,y,z,other,other.X,other.Y,other.Z,other.X,other.Y,other.Z)) return false;
             if (other.TransitNode >= 0 && !other.GroundSegment)
             {
@@ -170,12 +170,12 @@ public sealed partial class SimWorld
             int px = IntegerMotion.Interpolate(unit.X,unit.X+vx,Math.Min(distance,450_000),distance);
             int pz = IntegerMotion.Interpolate(unit.Z,unit.Z+vz,Math.Min(distance,450_000),distance);
             if (!Nav(unit).CanTraverseGroundPoints(unit.X,unit.Z,px,pz)
-                || !ClearGroundStep(unit,px,Navigation.GroundHeight(px,pz),pz)
+                || Tick >= unit.SlipUntil && !ClearGroundStep(unit,px,Navigation.GroundHeight(px,pz),pz)
                 || !ClearGroundStep(unit,nx,ny,nz)) continue;
             unit.X = nx; unit.Y = ny; unit.Z = nz; unit.Node = Navigation.Cell(nx,nz);
             unit.GroundSegment = false; unit.TransitNode = -1; unit.TravelProgress = 0;
             unit.Moving = true; budget -= step;
-            unit.AvoidanceTicks++;
+            unit.AvoidanceTicks++; if (cos < 900) unit.Stall += 2;
             if (unit.Definition.BodyRadiusMm > 350 && sin != 0)
             { unit.AvoidanceSide=Math.Sign(sin); unit.AvoidanceLockTicks=8; }
             unit.Movement.Add(new(MovementElapsed(unit,budget),nx,ny,nz,true));
@@ -200,8 +200,10 @@ public sealed partial class SimWorld
         int nx = IntegerMotion.Interpolate(unit.GroundStartX,x,progress,length);
         int nz = IntegerMotion.Interpolate(unit.GroundStartZ,z,progress,length);
         int ny = Navigation.GroundHeight(nx,nz);
-        if (!Nav(unit).CanTraverseGroundPoints(unit.X,unit.Z,nx,nz) || !ClearGroundStep(unit,nx,ny,nz))
-        { if (unit.FreeMovement) SteerGround(unit,x,z,ref budget); return false; }
+        bool open = Nav(unit).CanTraverseGroundPoints(unit.X,unit.Z,nx,nz);
+        if (!open || !ClearGroundStep(unit,nx,ny,nz))
+        { bool steered = (unit.FreeMovement || Tick < unit.SlipUntil) && SteerGround(unit,x,z,ref budget); unit.Pinned = open || steered ? 0 : unit.Pinned+1; return false; }
+        unit.Pinned = 0;
         unit.X = nx; unit.Y = ny; unit.Z = nz; unit.Node = Navigation.Cell(nx,nz);
         unit.TravelProgress = progress; unit.Moving = true; budget -= movement;
         if (unit.Definition.BodyRadiusMm > 350 && unit.AvoidanceLockTicks == 0)

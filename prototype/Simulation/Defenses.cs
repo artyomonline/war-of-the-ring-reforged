@@ -63,7 +63,7 @@ public sealed partial class SimWorld
 
     private bool DefenseCanTarget(ConstructionSite site,DefenseDefinition defense,SimUnit unit)
     {
-        if (!unit.Present || unit.Team == site.Team || !CanSeeUnit(site.Team,unit)) return false;
+        if (!unit.Present || !Enemies(unit.Team,site.Team) || !CanSeeUnit(site.Team,unit)) return false;
         long distance = DistanceSquared(site.X,site.Z,unit.X,unit.Z);
         return distance <= (long)defense.RangeMm*defense.RangeMm && distance >= (long)defense.MinimumRangeMm*defense.MinimumRangeMm;
     }

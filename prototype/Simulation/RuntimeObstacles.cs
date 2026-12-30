@@ -6,13 +6,13 @@ public sealed partial class GridNavigation
     private readonly SortedDictionary<int,NavigationFootprint[]> _runtimeFootprints = [];
 
     /// <summary>Adds an inactive obstacle to this graph and every body graph; activate it with SetObstacle.</summary>
-    public void AddObstacle(int id,NavigationFootprint[] footprints)
+    public void AddObstacle(int id,NavigationFootprint[] footprints,bool stopsArrows = true)
     {
         if (_obstacles.ContainsKey(id) || footprints.Length == 0 || footprints.Any(f => f.Polygon.Length < 3 || f.MaxHeight <= f.MinHeight))
             throw new ArgumentException("Invalid runtime obstacle");
         foreach (var graph in _bodyGraphs.Values) graph.AddObstacle(id,footprints);
         _runtimeFootprints.Add(id,footprints);
-        RegisterObstacle(Rasterize(id,footprints));
+        RegisterObstacle(Rasterize(id,footprints)); if (!stopsArrows) _walled.Add(id); else if (_wallsLoaded) RaiseWalls(id,footprints);
     }
 
     // Mirrors tools/prototype_obstacles.runtime_layers for swept-circle-v1: painted ground and

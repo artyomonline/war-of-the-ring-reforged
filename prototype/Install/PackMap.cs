@@ -6,7 +6,11 @@ namespace Reforged.Install;
 
 /// <summary>A map built from the install: its manifest (the map cache's own manifest.json, without the file hashes)
 /// and its navigation.</summary>
-public sealed record MapBuild(string Stem,World World,JsonObject Manifest,MapNavigation Navigation,DemoContent? Demo = null);
+public sealed record MapBuild(string Stem,World World,JsonObject Manifest,MapNavigation Navigation,DemoContent? Demo = null)
+{
+    /// <summary>A campaign mission's pieces, null for any other map.</summary>
+    public CampaignContent? Campaign { get; init; }
+}
 
 /// <summary>Build-210: a map as the setup screen shows it (PackMap.Preview): the manifest's name, bases and resources,
 /// the grid's size and cell, and its ground and heights made on request.</summary>
@@ -53,6 +57,12 @@ public sealed partial class PackMap(LqrDatabase db,GameArchives archives)
     {
         var world = World.Parse(archives.Read("Levels/"+LevelFile(stem)));
         world.Resolve(db,out _);
+        // Mac fork: some campaign levels leave several objects with one number; each gets its own.
+        if (IsCampaign(stem))
+        {
+            var known = new HashSet<uint>(); uint free = 30000;
+            foreach (var obj in world.Placements.Objects) if (obj.ObjectId > 29999 || !known.Add(obj.ObjectId)) obj.ObjectId = free++;
+        }
         return world;
     }
 
@@ -76,6 +86,7 @@ public sealed partial class PackMap(LqrDatabase db,GameArchives archives)
     /// and the navigation the start layout needs. <paramref name="content"/> is the pack's path from the cache folder.</summary>
     public MapBuild Layout(string stem,string content = "../../content/good")
     {
+        if (IsCampaign(stem)) lock (_lock) return CampaignLayout(stem,content);
         var world = Read(stem);
         MapNavigation navigation;
         JsonObject manifest;
@@ -233,6 +244,19 @@ public sealed partial class PackMap(LqrDatabase db,GameArchives archives)
             markers.Add(new(kind,world.Names[name],[x,y,z]));
         }
         return markers;
+    }
+
+    /// <summary>Mac fork: where the map's makers let small creatures live: the same records, kind 2 (how many, which AmbientLife, how wide).</summary>
+    public sealed record WildSpot(int Kind,int Count,double X,double Z,double Height,double Radius);
+    public static List<WildSpot> WildSpots(World world)
+    {
+        var spots = new List<WildSpot>(); if (!world.RecordsPresent) return spots; var data = world.Data;
+        for (int index = 0; index < world.RecordsCount; index++)
+        {
+            int at = world.RecordsOffset+5+index*96; if (BitConverter.ToUInt32(data,at) != 2) continue;
+            spots.Add(new(BitConverter.ToInt32(data,at+52),Math.Clamp(BitConverter.ToInt32(data,at+40),0,20),BitConverter.ToSingle(data,at+16),BitConverter.ToSingle(data,at+20),BitConverter.ToSingle(data,at+24),Math.Clamp(BitConverter.ToSingle(data,at+68),1,100)));
+        }
+        return spots;
     }
 
     public static List<Marker> StartPoints(List<Marker> markers)

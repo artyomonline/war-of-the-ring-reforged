@@ -23,7 +23,7 @@ public sealed partial class PackMap
     public static bool IsDemo(string stem) => stem.Equals(DemoStem,StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The level file a stem's map is read from, in the Levels archive (the Sandbox's is Bilbo's Bluffs).</summary>
-    public static string LevelFile(string stem) => IsDemo(stem) ? DemoStem+".wor" : MapFile(IsSandbox(stem) ? BilboStem : stem);
+    public static string LevelFile(string stem) => IsDemo(stem) ? DemoStem+".wor" : IsCampaign(stem) ? CampaignLevel(stem)+".wor" : MapFile(IsSandbox(stem) ? BilboStem : stem);
 
     /// <summary>Whether the install holds the demo's level.</summary>
     public bool HasDemo => archives.Contains("Levels/"+LevelFile(DemoStem));

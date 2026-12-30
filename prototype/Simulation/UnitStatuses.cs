@@ -55,7 +55,7 @@ public sealed partial class SimWorld
         if (unit.SavageInfluence is {} savage) statuses.Add(new(StatusKind.SavageInfluence,savage.Ability,savage.Source,savage.Ability.BonusScale,savage.Until));
         if (unit.BlessedWindPower is {} wind && unit.BlessedWindUntil > Tick) statuses.Add(new(StatusKind.BlessedWind,wind.StatusAbility,-1,0,unit.BlessedWindUntil));
         if (unit.HeroicLegacy is {} legacy) statuses.Add(new(StatusKind.HeroicLegacy,legacy.StatusAbility,-1,legacy.DamagePpm));
-        foreach (var patch in GlobalAreas.Where(a => a.Power.Kind == GlobalPowerKind.Brambles && a.Until > Tick && a.Team != unit.Team
+        foreach (var patch in GlobalAreas.Where(a => a.Power.Kind == GlobalPowerKind.Brambles && a.Until > Tick && Enemies(a.Team,unit.Team)
                      && DistanceSquared(a.X,a.Z,unit.X,unit.Z) <= (long)a.Power.RadiusMm*a.Power.RadiusMm).Take(1))
             statuses.Add(new(StatusKind.Brambles,patch.Power.StatusAbility,-1,patch.Power.DpsMilli,patch.Until));
         if (ObeliskOver(unit) is {} obelisk)

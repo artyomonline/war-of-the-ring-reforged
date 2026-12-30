@@ -122,6 +122,7 @@ public sealed partial class SimWorld
     }
 
     /// <summary>Recomputes every side's sight and what it remembers of enemy buildings; Step runs it every VisionTicks.</summary>
+    private const int PlaceSightMm = 13000;
     private void UpdateVision()
     {
         if (!FogOfWar) return;
@@ -139,6 +140,9 @@ public sealed partial class SimWorld
             if (site.Team >= 0 && site.Health > 0 && SitePosition(site) is var (x,z)) Reveal(site.Team,x,z,SiteSightMm(site));
         foreach (var trap in Traps) if (trap.Team >= 0) Reveal(trap.Team,trap.X,trap.Z,RevealingObjectSightMm);
         foreach (var bomb in Satchels) if (bomb.Team >= 0) Reveal(bomb.Team,bomb.X,bomb.Z,RevealingObjectSightMm);
+        // A place of power sees its own 13 m for whoever holds it (Objects.SightRange of every place).
+        foreach (var place in PlacesOfPower) if (place.Owner >= 0) Reveal(place.Owner,place.X,place.Z,PlaceSightMm);
+        MissionSight();
         // The Aviary scouts its area (source START_REVEAL_FOW, build-54's place power).
         foreach (var area in PlacePowerAreas)
             if (area.Team >= 0 && area.Until > Tick && PlacePowers.TryGetValue(area.Type,out var power) && power.Kind == "Aviary")
@@ -160,6 +164,18 @@ public sealed partial class SimWorld
                 vision.Sites.Remove(seen.Id);
         }
     }
+
+    /// <summary>A campaign map is black where the player's side has never looked (a mission script's EnableShroud).</summary>
+    public bool Shroud { get; internal set; }
+    /// <summary>1 for every cell the side has ever seen, 0 for the shroud; all 1 without one.</summary>
+    public void Explored(int team,byte[] into)
+    {
+        if (!Shroud || !FogOfWar || team < 0) { Array.Fill(into,(byte)1); return; }
+        var seen = Vision(team).SeenTick; for (int i = 0; i < into.Length; i++) into[i] = seen[i] >= 0 ? (byte)1 : (byte)0;
+    }
+    public bool IsExplored(int team,int x,int z) => !Shroud || !FogOfWar || team < 0 || Vision(team).SeenTick[VisionCell(x,z)] >= 0;
+    /// <summary>Draws the shroud over the whole map again (ResetShroud).</summary>
+    internal void Reshroud(int team) { if (!FogOfWar) return; var vision = Vision(team); Array.Fill(vision.SeenTick,-1); vision.Sites.Clear(); UpdateVision(); }
 
     private string VisionDigest() => !FogOfWar ? "" : ":fog:"+string.Join('|',_vision.Select(v => $"{v.Key}={string.Join(';',v.Value.Sites.Values)}"));
 }

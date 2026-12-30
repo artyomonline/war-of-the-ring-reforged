@@ -45,8 +45,8 @@ public sealed partial class SimWorld
     private bool AiRecallDefenders(AiPlayer ai,(int X,int Z)[] buildings,ref SimUnit[] home)
     {
         ai.HomeDefenders.RemoveWhere(id => !Units[id].Present);
-        var attackers = ActiveUnits.Where(u => u.Team != ai.Team && u.Present && CanSeeUnit(ai.Team,u) && AiAttacksAssets(ai,u,buildings)).ToArray();
-        bool holding = ActiveUnits.Any(e => e.Team != ai.Team && e.Present && AttackingUnit(e,ai.Team) && ai.HomeDefenders.Contains(e.Target));
+        var attackers = ActiveUnits.Where(u => Enemies(u.Team,ai.Team) && u.Present && CanSeeUnit(ai.Team,u) && AiAttacksAssets(ai,u,buildings)).ToArray();
+        bool holding = ActiveUnits.Any(e => Enemies(e.Team,ai.Team) && e.Present && AttackingUnit(e,ai.Team) && ai.HomeDefenders.Contains(e.Target));
         if (attackers.Length > 0 || holding) ai.HomeDefenseUntil = Tick+RecentThreatTicks;
         if (Tick > ai.HomeDefenseUntil)
         { ai.HomeDefenders.Clear(); return false; }

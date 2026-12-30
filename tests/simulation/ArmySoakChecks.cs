@@ -171,12 +171,12 @@ static class ArmySoakChecks
                 {
                     if (b.Id<=a.Id) continue;
                     pairs++;
-                    if (SimWorld.BodiesOverlap(a,b)) throw new Exception($"tick {world.Tick}: bodies {a.Id}/{b.Id} overlap");
+                    if (world.BodiesOverlap(a,b)) throw new Exception($"tick {world.Tick}: bodies {a.Id}/{b.Id} overlap");
                     if (!interpolation) continue;
                     foreach (double fraction in Fractions)
                     {
                         var p=MovementPlayback.Sample(a.Movement,fraction); var q=MovementPlayback.Sample(b.Movement,fraction);
-                        int separation=SimWorld.BodySeparation(a,b);
+                        int separation=world.BodySeparation(a,b);
                         if (p.Y<q.Y+b.Definition.BodyHeightMm && q.Y<p.Y+a.Definition.BodyHeightMm
                             && (p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)<(long)separation*separation-4)
                             throw new Exception($"tick {world.Tick}: interpolated bodies {a.Id}/{b.Id} cross at {fraction}");

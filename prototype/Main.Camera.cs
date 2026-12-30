@@ -87,6 +87,6 @@ public partial class Main
         var center = view.Aggregate(Vector2.Zero,(sum,p) => sum+p)/view.Length;
         var pivot = new Vector2(-_focus.X*1000,_focus.Z*1000);
         var target = _commands.Minimap.MapPosition(point)-(center-pivot);
-        _focus = new(-target.X/1000,0,target.Y/1000); ClampFocus(); UpdateCamera();
+        if (LessonHoldsCamera) return; _focus = new(-target.X/1000,0,target.Y/1000); ClampFocus(); UpdateCamera(); _mapScrolledAt = _world?.Tick ?? -1;
     }
 }

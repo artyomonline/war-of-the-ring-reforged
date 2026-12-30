@@ -28,7 +28,7 @@ public sealed record TechniqueDefinition(string Name,string DisplayName,string B
 /// the reason so a building's grid lists its whole source research.</summary>
 public sealed record UnsimulatedTechnique(string Name,string DisplayName,string Building,int Slot,int FoodCost,int OreCost,string? Previous,string Reason);
 
-/// <summary>Research at the Forge and Wilderness Outpost: one technique at a time per building, paid on request.</summary>
+/// <summary>Research at the Forge and Wilderness Outpost: techniques wait in the building's line, paid on request.</summary>
 public sealed partial class SimWorld
 {
     /// <summary>Command index order for Research (SimCommand.Cell).</summary>
@@ -46,8 +46,8 @@ public sealed partial class SimWorld
         .Aggregate(1_000_000L,(ppm,t) => ppm*t.BuildingHealthPpm/1_000_000);
 
     /// <summary>A building's maximum health with its team's research.</summary>
-    public int SiteMaxHealth(ConstructionSite site) => site.Team < 0 ? SiteRules(site).MaxHealth
-        : (int)((long)SiteRules(site).MaxHealth*BuildingHealthPpm(site.Team)/1_000_000);
+    public int SiteMaxHealth(ConstructionSite site) => (int)((site.Team < 0 ? SiteRules(site).MaxHealth
+        : (long)SiteRules(site).MaxHealth*BuildingHealthPpm(site.Team)/1_000_000)*site.HealthScale);
 
     /// <summary>Unsimulated buttons a building shows in free grid slots: the first step of each chain it cannot carry out.</summary>
     public IEnumerable<UnsimulatedTechnique> UnsimulatedOptions(ConstructionSite site)
@@ -71,13 +71,13 @@ public sealed partial class SimWorld
         if (!ConstructionSites.TryGetValue(siteId,out var site) || site.Team != team || technique < 0 || technique >= Techniques.Count
             || !Economies.TryGetValue(team,out var bank)) return false;
         var rules = Techniques[technique];
+        if (Mission?.Closes(team,rules.Name) == true) { reason = "Not available in this mission"; return false; }
         if (!ResearchOptions(site).Contains(rules)) { reason = HasResearched(team,rules.Name) ? "Already researched" : "Not offered here"; return false; }
         if (!site.Complete || site.Health <= 0) { reason = "Finish construction first"; return false; }
-        if (site.Upgrading) { reason = "Upgrade in progress"; return false; }
-        if (site.Research != null) { reason = "Research in progress"; return false; }
-        if (ConstructionSites.Values.Any(s => s.Team == team && s.Research == rules.Name)) { reason = "Already being researched"; return false; }
+        if (ConstructionSites.Values.Any(s => s.Team == team && s.Works.Any(w => w.Kind == WorkKind.Technique && w.Name == rules.Name))) { reason = "Already being researched"; return false; }
         if (rules.Prerequisite != null && MissingPrerequisite(team,[rules.Prerequisite]) is { } missing) { reason = RequirementReason(missing); return false; }
         if (bank.FoodMilli < rules.FoodCost*1000L || bank.OreMilli < rules.OreCost*1000L) { reason = "Insufficient resources"; return false; }
+        if (!QueueHasRoom(site,null)) { reason = QueueFull; return false; }
         reason = "Ready to research"; return true;
     }
 
@@ -85,18 +85,7 @@ public sealed partial class SimWorld
     {
         if (!CanResearch(command.Team,command.Target,command.Cell,out _)) return;
         var site = ConstructionSites[command.Target]; var rules = Techniques[command.Cell]; var bank = Economies[command.Team];
-        bank.FoodMilli -= rules.FoodCost*1000L; bank.OreMilli -= rules.OreCost*1000L;
-        site.Research = rules.Name; site.ResearchTicks = 0;
-    }
-
-    /// <summary>ponytail: no source refund field for techniques; cancelling returns the full cost, as for training.</summary>
-    private void CancelResearch(SimCommand command)
-    {
-        if (!ConstructionSites.TryGetValue(command.Target,out var site) || site.Team != command.Team || site.Research is not { } name) return;
-        var rules = Techniques.First(t => t.Name == name); var bank = Economies[command.Team];
-        bank.FoodMilli = Math.Min(bank.FoodCapacityMilli,bank.FoodMilli+rules.FoodCost*1000L);
-        bank.OreMilli = Math.Min(bank.OreCapacityMilli,bank.OreMilli+rules.OreCost*1000L);
-        site.Research = null; site.ResearchTicks = 0;
+        Pay(bank,rules.FoodCost,rules.OreCost,0); AddWork(site,new(WorkKind.Technique,rules.Name,command.Sequence,rules.FoodCost,rules.OreCost,0));
     }
 
     private void UpdateResearch()
@@ -106,11 +95,11 @@ public sealed partial class SimWorld
             var rules = Techniques.First(t => t.Name == site.Research);
             site.ResearchTicks = InstantBuildTeams.Contains(site.Team) ? rules.DurationTicks : site.ResearchTicks+1;
             if (site.ResearchTicks < rules.DurationTicks) continue;
-            site.Research = null; site.ResearchTicks = 0;
+            site.Research = null; site.ResearchTicks = 0; FinishWork(site,WorkKind.Technique);
             if (!Researched.TryGetValue(site.Team,out var done)) Researched.Add(site.Team,done = []);
             var standing = rules.BuildingHealthPpm == 1_000_000 ? []
                 : ConstructionSites.Values.Where(s => s.Team == site.Team && s.Health > 0).Select(s => (Site: s,Max: SiteMaxHealth(s))).ToArray();
-            done.Add(rules.Name);
+            done.Add(rules.Name); Record(site.Team).UpgradesBuilt++;
             // ponytail: unverified; every building of the team keeps its share of the raised maximum, as units do.
             foreach (var (building,max) in standing) building.Health = Math.Max(1,(int)((long)building.Health*SiteMaxHealth(building)/Math.Max(1,max)));
             foreach (var unit in ActiveUnits.Where(u => u.Team == site.Team && u.Health > 0)) ApplyTechniques(unit);

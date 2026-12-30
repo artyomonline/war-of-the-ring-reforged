@@ -120,10 +120,10 @@ public sealed partial class SimWorld
             {
                 if (!unit.Present || unit.Team < 0 || DistanceSquared(unit.X,unit.Z,place.X,place.Z) > (long)place.RadiusMm*place.RadiusMm) continue;
                 if (alone < 0) alone = unit.Team;
-                else if (alone != unit.Team) { contested = true; break; }
+                else if (alone != unit.Team && (Mission != null || Enemies(alone,unit.Team))) { contested = true; break; }
             }
             place.Contested = contested;
-            if (contested || alone < 0 || alone == place.Owner) continue;
+            if (contested || alone < 0 || alone == place.Owner || Mission == null && place.Owner >= 0 && !Enemies(alone,place.Owner)) continue;
             PlaceCaptures.Add(new(Tick,place.Id,alone,place.Owner));
             place.Owner = alone; changed = true;
         }

@@ -70,11 +70,23 @@ public static class MapScene
                 ["scale"] = new List<object?> { obj.Scale[0],obj.Scale[2],obj.Scale[1] }, ["rotation"] = Rotation(obj.Angles).Cast<object?>().ToList(),
                 ["extras"] = new Dictionary<string,object?> { ["wotrObjectId"] = (long)obj.ObjectId, ["wotrOwner"] = (long)obj.Owner, ["wotrDatabaseName"] = obj.DatabaseName, ["wotrModel"] = obj.Model },
             });
-            Instance(ex,models[obj.Model!],node);
+            int first = ex.Nodes.Count; Instance(ex,models[obj.Model!],node);
+            if (obj.DatabaseTable == "Objects" && db["Objects"].Get((int)obj.Reference) is { } kind && kind.Table.HasColumn("ShowUnitsBehind") && kind.Int("ShowUnitsBehind") != 0) Dict(ex.Nodes[node]["extras"])["wotrShowUnitsBehind"] = true;
+            if (obj.DatabaseTable == "Objects" && db["Objects"].Get((int)obj.Reference) is { } leafy && leafy.Table.HasColumn("FadesIfBlockingUnit") && leafy.Int("FadesIfBlockingUnit") != 0) Dict(ex.Nodes[node]["extras"])["wotrFadesTo"] = (double)leafy.Float("MinFadeAlpha");
             if (!obj.IsWalkable) continue;
             if (!materials.TryGetValue(obj.Model!,out bool hasMaterials))
                 materials[obj.Model!] = hasMaterials = resolver.Resolve(obj.Model!).GetValueOrDefault("materials") is { } m && Truthy(m);
             if (hasMaterials) continue;
+            // A bare walking surface can carry a painted model on its joints (Cirith Ungol's second row of horns): that part stays in
+            // sight, on the joint as the model's own clip holds it.
+            var carried = new HashSet<string>((resolver.Resolve(obj.Model!).GetValueOrDefault("attachments") as List<object?> ?? []).Select(Dict).Where(a => (string?)a["kind"] == "model").Select(a => Dict(a["model"]!).GetValueOrDefault("model") as string ?? ""));
+            var kept = new HashSet<int>(); void Keep(int at) { if (kept.Add(at)) foreach (var child in ex.Nodes[at].GetValueOrDefault("children") as List<object?> ?? []) Keep(I(child)); }
+            for (int at = first; at < ex.Nodes.Count; at++) if (carried.Contains(ex.Nodes[at].GetValueOrDefault("name") as string ?? "-")) Keep(at);
+            if (kept.Any(at => ex.Nodes[at].ContainsKey("mesh")))
+            {
+                for (int at = first; at < ex.Nodes.Count; at++) if (!kept.Contains(at)) { ex.Nodes[at].Remove("mesh"); ex.Nodes[at].Remove("skin"); }
+                Pose(ex,models[obj.Model!].Model,first); continue;
+            }
             hidden.Add(obj.Name);
             var extras = Dict(ex.Nodes[node]["extras"]);
             extras["wotrNavigationSurface"] = true;
@@ -257,7 +269,10 @@ public static class MapScene
                 ["NORMAL"] = ex.Floats(up,"VEC3",34962),
                 ["COLOR_0"] = ex.Floats(colors,"VEC4",34962),
             };
-            ex.Materials.Add(new() { ["name"] = lake.Name, ["pbrMetallicRoughness"] = new Dictionary<string,object?> { ["metallicFactor"] = 0, ["roughnessFactor"] = 0.35 },
+            // Mac fork: the lake's own deep colour (its second one) rides on the material; ClassicLighting draws the water with it.
+            uint deep = lake.RawWordsB.Length > 1 ? lake.RawWordsB[1] : 0xff151c2b;
+            ex.Materials.Add(new() { ["name"] = "WATER "+lake.Name, ["pbrMetallicRoughness"] = new Dictionary<string,object?> { ["metallicFactor"] = 0, ["roughnessFactor"] = 0.35,
+                ["baseColorFactor"] = new List<object?> { Srgb(((deep >> 16) & 255)/255.0),Srgb(((deep >> 8) & 255)/255.0),Srgb((deep & 255)/255.0),1.0 } },
                 ["alphaMode"] = "BLEND", ["doubleSided"] = true });
             ex.Meshes.Add(new() { ["name"] = lake.Name, ["primitives"] = new List<object?> { new Dictionary<string,object?> { ["attributes"] = attributes,
                 ["indices"] = ex.Uints(indices,target: 34963), ["material"] = ex.Materials.Count-1 } } });
@@ -440,6 +455,19 @@ public static class MapScene
     }
 
     /// <summary>The model's nodes and skins cloned under a placement; skinned roots stay scene roots.</summary>
+    /// <summary>Puts a placed model's joints where its first clip has them at its first key.</summary>
+    private static void Pose(Exporter ex,GltfModel model,int nodeOffset)
+    {
+        if (model.Json.GetValueOrDefault("animations") is not List<object?> { Count: > 0 } clips) return; var clip = Dict(clips[0]); var samplers = List(clip["samplers"]);
+        foreach (var channel in List(clip["channels"]).Select(Dict))
+        {
+            var target = Dict(channel["target"]); if ((string?)target["path"] is not ("translation" or "rotation") || !target.ContainsKey("node")) continue; string path = (string)target["path"]!;
+            var accessor = Dict(List(model.Json["accessors"])[I(Dict(samplers[I(channel["sampler"])])["output"])]); var view = Dict(List(model.Json["bufferViews"])[I(accessor["bufferView"])]);
+            int at = I(view.GetValueOrDefault("byteOffset") ?? 0)+I(accessor.GetValueOrDefault("byteOffset") ?? 0),count = path == "rotation" ? 4 : 3;
+            ex.Nodes[nodeOffset+I(target["node"])][path] = Enumerable.Range(0,count).Select(k => (object?)(double)BitConverter.ToSingle(model.Binary,at+k*4)).ToList();
+        }
+    }
+
     private static void Instance(Exporter ex,(GltfModel Model,int MeshOffset,int AccessorOffset) template,int parent)
     {
         var src = template.Model.Json;

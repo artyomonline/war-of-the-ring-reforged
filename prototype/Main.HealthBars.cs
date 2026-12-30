@@ -18,7 +18,7 @@ public partial class Main
                 // Imported node names are numeric; the mesh resource keeps the source part name.
                 // Flags, banners and ground shadows should not raise or shift a building's roof anchor.
                 if (!mesh.IsVisibleInTree() || name.Contains("shadow",StringComparison.OrdinalIgnoreCase)
-                    || name.StartsWith("CLOTH_",StringComparison.OrdinalIgnoreCase)) continue;
+                    || name.TrimStart('_').StartsWith("CLOTH_",StringComparison.OrdinalIgnoreCase)) continue;
                 var transform = inverse*mesh.GlobalTransform;
                 foreach (var vertex in faces) points.Add(transform*vertex);
             }

@@ -32,13 +32,24 @@ public sealed partial class SimUnit(int id, int team, int x, int z)
         get => _healthMilli;
         internal set
         {
+            if ((Invincible || Grid is { NoHarm: true }) && value < _healthMilli) return;
             bool alive = _healthMilli > 0;
             _healthMilli = Math.Max(0,value);
             if (alive != (_healthMilli > 0)) { Grid?.HealthChanged(this); Roster?.HealthChanged(this); }
         }
     }
     public UnitDefinition Definition { get => _definition; internal set { _definition = value; Grid?.Measure(value); } }
-    public int MaxHealth => (int)((long)(Definition.MaxHealth+ExperienceHitPoints)*PlaceMaxHealthPpm/1_000_000*GlobalHealthPpm/1_000_000);
+    public int MaxHealth => (int)((long)(Definition.MaxHealth+ExperienceHitPoints)*PlaceMaxHealthPpm/1_000_000*GlobalHealthPpm/1_000_000*DifficultyPpm/1_000_000);
+    /// <summary>A campaign's difficulty on the player's enemies: their health and what their weapons do.</summary>
+    public int DifficultyPpm { get; internal set; } = 1_000_000;
+    /// <summary>When the unit may call for help again, and until when it goes after an attacker further than a guard does.</summary>
+    /// <summary>The spot this one's squad was last sent to, how far about it the squad stands, and how often he has been sent on again.</summary>
+    internal int LateTicks,HeldTicks,ShoveX,ShoveZ,ShoveUntil,ShovedBy = -1,SeekFoe = -1,SeekCell = -1,SeekUntil;
+    internal int Shunned = -1,ShunUntil,LookAgainAt,LookedFrom = -1;
+    public int MarchAnchor { get; internal set; } = -1; internal int MarchTries; public long MarchSpread { get; internal set; } internal OrderKind MarchKind;
+    internal int NextHelpCall,HelpUntil,HelpFar = SimWorld.HelpLeashMm;
+    /// <summary>Where this fight began for a soldier who sees it through, and until when he looks for more of it.</summary>
+    internal int PressOrigin = -1,PressUntil;
     public int KillCount { get; internal set; }
     /// <summary>Researched bonuses (source TechniqueUnitModifiers) added to weapon DPS and armor.</summary>
     public int TechniqueDpsMilli { get; internal set; }
@@ -55,7 +66,7 @@ public sealed partial class SimUnit(int id, int team, int x, int z)
     public int TechniqueSplashDpsMilli { get; internal set; }
     public int TechniqueProjectile { get; internal set; } = -1;
     /// <summary>The splash of the weapon behind a hit: a researched missile weapon's, else the unit's own main weapon's.</summary>
-    public (int RadiusMm,int DpsMilli) Splash(bool missile) => missile && TechniqueSplashRadiusMm > 0 ? (TechniqueSplashRadiusMm,TechniqueSplashDpsMilli)
+    public (int RadiusMm,int DpsMilli) Splash(bool missile) => OrbBlades && !missile ? (5000,9000) : missile && TechniqueSplashRadiusMm > 0 ? (TechniqueSplashRadiusMm,TechniqueSplashDpsMilli)
         : missile == Definition.IsRanged ? (Definition.SplashRadiusMm,Definition.SplashDpsMilli) : (0,0);
     /// <summary>Attack reach: a ranged unit's missile range with its research.</summary>
     public int ReachMm => Definition.IsRanged ? (int)((long)Definition.ReachMm*TechniqueRangePpm/1_000_000)
@@ -178,6 +189,14 @@ public sealed partial class SimUnit(int id, int team, int x, int z)
     public int GroundStartZ { get; internal set; }
     public int MovementTick { get; internal set; } = -1;
     public int AvoidanceTicks { get; internal set; }
+    /// <summary>Mac fork: how long friends have held this one up on its way, and until when it slips between them (SimWorld.Slips).</summary>
+    public int Stall { get; internal set; }
+    /// <summary>Raised in a building (not brought by a map or a script): such a one reports for duty.</summary>
+    public bool Hired { get; internal set; }
+    public int SlipUntil { get; internal set; } = -1;
+    /// <summary>Mac fork: ticks the ground itself (a rock, a wall's corner) has refused every step, and the cell the unit is stepping out to.</summary>
+    public int Pinned { get; internal set; }
+    public int FreeTo { get; internal set; } = -1;
     public int AvoidanceSide { get; internal set; }
     public int AvoidanceLockTicks { get; internal set; }
     private int _attackNode = -1;
@@ -200,6 +219,8 @@ public sealed partial class SimUnit(int id, int team, int x, int z)
     public int CombatTrafficPauseUntil { get; internal set; } = -1;
     public bool CombatWaiting { get; internal set; }
     public bool AutoEngage { get; internal set; }
+    /// <summary>Mac fork: the last enemy an attack order of this unit saw fall.</summary>
+    public int LastFoe { get; internal set; } = -1;
     public int IdleGuardOrigin { get; internal set; } = -1;
     public bool IdleGuardReturning { get; internal set; }
     public int LastStopTick { get; internal set; } = -1;
@@ -244,7 +265,10 @@ public sealed partial class SimUnit(int id, int team, int x, int z)
     public int GatherPhaseTick { get; internal set; } = -1;
     /// <summary>The Mill or Foundry site a worker is inside, or -1. Inside, the body neither collides nor can be targeted.</summary>
     public int InsideSite { get; internal set; } = -1;
-    public bool Present => Health > 0 && InsideSite < 0;
+    public bool Present => Health > 0 && InsideSite < 0 && !Hidden;
+    /// <summary>Mac fork: a mission script took it off the field for now, or lets nothing hurt it.</summary>
+    public bool Hidden { get; internal set; }
+    public bool Invincible { get; internal set; }
 }
 
 /// <summary>An order. A patient one (build-50) waits for each unit's swing to deal its damage before it applies.</summary>
@@ -292,7 +316,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
         if (_roster.Count == Units.Count-1) _roster.Add(candidate);
         if (_grid.Count == Units.Count-1) _grid.Add(candidate);
         ApplyTechniques(candidate);
-        ApplyPlaceBonuses(candidate);
+        ApplyPlaceBonuses(candidate); RecordTrained(candidate);
         return candidate;
     }
 
@@ -305,8 +329,18 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
 
     // Build-168: the occupancy and body tests are local scans (NodeHeld, BodyBlockedAt), checked against the full
     // scans they replace under VerifyFastPaths; a blocked exit tried 16 cells a tick, building the set each time.
+    /// <summary>Mac fork: whether a new unit's body fits this cell among those already standing.</summary>
+    public bool FitsAt(int team,int cell,UnitDefinition definition) => CanPlace(SpawnCandidate(team,cell,definition));
+
     private bool CanPlace(SimUnit candidate) => CanReserveMovement(candidate,candidate.Node) && !NodeHeld(candidate.Node)
         && !BodyBlockedAt(candidate,candidate.X,candidate.Y,candidate.Z);
+
+    /// <summary>Mac fork: in a game of two people an order given here goes to both computers first and comes back through
+    /// Deliver on the same tick of both; without a taker it joins this tick's orders at once.</summary>
+    public Action<SimCommand>? Relay { get; set; }
+    private void Submit(SimCommand command) { if (Relay is { } relay) relay(command); else { Commands.Add(command); _sequence++; } }
+    /// <summary>An agreed order: it takes this tick and the next number, the same on both computers.</summary>
+    public void Deliver(SimCommand command) => Commands.Add(command with { Tick = Tick,Sequence = _sequence++ });
 
     public void Enqueue(int team, IEnumerable<int> units, int cell, int target = -1)
         => Enqueue(team, units, target >= 0 ? OrderKind.Attack : OrderKind.Move, cell, target);
@@ -314,7 +348,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
     public void Enqueue(int team, IEnumerable<int> units, OrderKind kind, int cell = -1, int target = -1, bool queued = false, bool patient = false)
     {
         if (kind is OrderKind.Idle || !Enum.IsDefined(kind)) throw new ArgumentException("Not a player order", nameof(kind));
-        Commands.Add(new(Tick, _sequence++, team, units.Distinct().Order().ToArray(), cell, target, kind, queued, Patient: patient));
+        Submit(new(Tick,_sequence, team, units.Distinct().Order().ToArray(), cell, target, kind, queued, Patient: patient));
     }
 
     public void EnqueueObstacle(int id, bool active)
@@ -346,9 +380,10 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
         if (command.Kind == OrderKind.Train) { BeginTraining(command); return; }
         if (command.Kind == OrderKind.CancelTraining) { CancelTraining(command); return; }
         if (command.Kind == OrderKind.Upgrade) { BeginUpgrade(command); return; }
-        if (command.Kind == OrderKind.CancelUpgrade) { CancelUpgrade(command); return; }
+        if (command.Kind == OrderKind.CancelUpgrade) { CancelWork(command,WorkKind.Upgrade); return; }
+        if (command.Kind == OrderKind.Demolish) { Demolish(command); return; }
         if (command.Kind == OrderKind.Research) { BeginResearch(command); return; }
-        if (command.Kind == OrderKind.CancelResearch) { CancelResearch(command); return; }
+        if (command.Kind == OrderKind.CancelResearch) { CancelWork(command,WorkKind.Technique); return; }
         if (command.Kind is OrderKind.SetRallyPoint or OrderKind.SetRallyResource) { SetRallyPoint(command); return; }
         if (command.Kind == OrderKind.Gather) { BeginGather(command,activating); return; }
         if (command.Kind is OrderKind.ApproachStructure or OrderKind.ReturnCargo) { BeginStructureInteraction(command,activating); return; }
@@ -359,6 +394,10 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
         if (command.Kind == OrderKind.Ungarrison) { Ungarrison(command); return; }
         if (command.Kind == OrderKind.PurchaseAbility) { PurchaseAbility(command); return; }
         if (command.Kind == OrderKind.SetHerbsTargeting) { SetHerbsTargeting(command); return; }
+        if (command.Kind == OrderKind.MissionSkip) { Mission?.Skip(); return; }
+        if (command.Kind == OrderKind.MissionSelect) { Mission?.Selected(command.Target,command.Cell); return; }
+        if (command.Kind == OrderKind.MissionPush) { BeginPush(command); return; }
+        if (command.Kind == OrderKind.MissionFree) { BeginFree(command); return; }
         if (command.Kind == OrderKind.ToggleWalkRun)
         {
             bool walk = !IsWalking(command.Team);
@@ -382,6 +421,10 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
         var formationNav = members.Length > 0 ? Nav(members.MaxBy(u => u.Definition.BodyRadiusMm)!) : Navigation;
         int anchor = travels ? formationNav.Nearest(command.Cell) : -1;
         if (command.Kind == OrderKind.Guard && command.Target >= 0 && command.Target < Units.Count) reserved.Add(Units[command.Target].Node);
+        // Whoever stands where its body does not fit is reached by no way: it steps out first, so that no order is lost on it.
+        if (anchor >= 0) foreach (var unit in members)
+            if (unit.Node < Navigation.GroundCount && (unit.TransitNode < 0 || unit.GroundSegment) && !Nav(unit).CanStand(unit.Node) && !CanReachDestination(unit,anchor) && Nav(unit).Nearest(unit.Node,radius: 8) is var clear and >= 0)
+            { unit.Node = clear; (unit.X,unit.Z) = Navigation.Center(clear); unit.Y = Navigation.NodeHeight(clear); unit.TransitNode = -1; unit.TravelProgress = 0; unit.GroundSegment = false; unit.FreeTo = -1; }
         var ordered = command.Units.Where(id => id >= 0 && id < Units.Count).Select(id => Units[id])
             .Where(u => u.Team == command.Team && u.Present && anchor >= 0 && CanReachDestination(u,anchor)).ToArray();
         bool free = travels && ordered.All(u => PathFromCurrentPosition(u,anchor).All(FreeGround));
@@ -393,6 +436,8 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
             slots.Add(slot); reserved.Add(slot);
         }
         free &= slots.All(FreeGround);
+        // How far from the ordered spot the squad's own places reach.
+        long marchSpread = 3000; if (slots.Count > 0) { var middle = Navigation.Center(anchor); foreach (int slot in slots) { var p = Navigation.Center(slot); marchSpread = Math.Max(marchSpread,IntegerMotion.SqrtCeiling(DistanceSquared(p.X,p.Z,middle.X,middle.Z))+3000); } }
         var assignments = free ? AssignFormation(ordered,slots)
             : ordered.Zip(slots).ToDictionary(pair => pair.First.Id,pair => pair.Second);
         foreach (int id in command.Units)
@@ -403,7 +448,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
             // An invalid explicit attack cannot silently become a move or erase
             // a valid order (for example a friendly/dead target in a mixed selection).
             if (command.Kind == OrderKind.Attack && (command.Target < 0 || command.Target >= Units.Count
-                || Units[command.Target].Team == unit.Team || !Units[command.Target].Present || !CanSeeUnit(unit.Team,Units[command.Target]))) continue;
+                || !Enemies(Units[command.Target].Team,unit.Team) || !Units[command.Target].Present || !CanSeeUnit(unit.Team,Units[command.Target]))) continue;
             if (command.Kind == OrderKind.ForceAttack && command.Target >= 0 && (command.Target >= Units.Count
                 || command.Target == id || !Units[command.Target].Present
                 || !CanSeeUnit(unit.Team,Units[command.Target]))) continue;
@@ -433,7 +478,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
             unit.AvoidanceSide = unit.AvoidanceLockTicks = 0;
             unit.Order = command.Kind==OrderKind.Stop ? OrderKind.Idle : command.Kind; unit.OrderDestination = -1; unit.OrderCell = command.Cell;
             unit.LastStopTick=command.Kind==OrderKind.Stop ? Tick : -1;
-            unit.IdleGuardOrigin=-1; unit.IdleGuardReturning=false;
+            unit.IdleGuardOrigin=-1; unit.IdleGuardReturning=false; unit.LastFoe=-1;
             unit.AttackMoveOrigin=unit.AttackMoveForward=unit.AttackMoveRouteStart=-1; unit.AttackMoveReturning=false;
             unit.AttackMoveIgnoredTarget=-1; unit.AttackMoveIgnoreUntil=0;
             unit.SiteTarget=unit.AttackMoveIgnoredSite=unit.PlacementCell=unit.PlacementWaitTick=-1;
@@ -458,10 +503,12 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
                 yielding.YieldFor = yielding.YieldGoal = -1;
                 yielding.Path.Clear(); yielding.Waypoint = 0; yielding.BlockedTicks = 10;
             }
+            unit.MarchAnchor = -1; unit.SeekFoe = unit.SeekCell = -1;
             if (!travels) continue;
-            if (anchor < 0 || !CanReachDestination(unit,anchor)) { CompleteTravelOrder(unit); continue; }
+            if (command.Kind is OrderKind.Move or OrderKind.AttackMove && anchor >= 0 && MarchesOn(unit.Team)) { unit.MarchAnchor = anchor; unit.MarchSpread = marchSpread; unit.MarchKind = command.Kind; unit.MarchTries = 0; }
+            if (anchor < 0 || !CanReachDestination(unit,anchor)) { Refused?.Add((unit.Id,"no way")); CompleteTravelOrder(unit); continue; }
             int goal = assignments.GetValueOrDefault(id,-1);
-            if (goal < 0) { CompleteTravelOrder(unit); continue; }
+            if (goal < 0) { Refused?.Add((unit.Id,"no place")); CompleteTravelOrder(unit); continue; }
             reserved.Add(goal);
             unit.Path = PathFromCurrentPosition(unit,goal);
             unit.FreeMovement &= unit.Path.All(FreeGround);
@@ -469,10 +516,13 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
             unit.OrderDestination = unit.Goal;
             if (command.Kind==OrderKind.AttackMove && unit.FreeMovement) unit.AttackMoveRouteStart=unit.Node;
             if (command.Kind == OrderKind.Patrol) unit.PatrolEnd = unit.Goal;
-            if (unit.Goal < 0) CompleteTravelOrder(unit);
+            if (unit.Goal < 0) { Refused?.Add((unit.Id,"no path to "+goal+" from "+unit.Node)); CompleteTravelOrder(unit); }
             unit.Waypoint = 0;
         }
     }
+
+    /// <summary>For the dev checks: who an order left standing, and why.</summary>
+    public List<(int Unit,string Why)>? Refused { get; set; }
 
     private void RequestYield(SimUnit waiting)
     {
@@ -511,7 +561,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
             var ahead = Nav(u).FindPath(u.Node, resume);
             return ahead.Contains(waiting.Node) || (!waiting.GroundSegment && ahead.Contains(waiting.TransitNode));
         }
-        bool Eligible(SimUnit u) => u.Id != waiting.Id && u.Team == waiting.Team && !priorities.Contains(u.Id)
+        bool Eligible(SimUnit u) => !Marching(u) && u.Id != waiting.Id && u.Team == waiting.Team && !priorities.Contains(u.Id)
             && u.Order is not (OrderKind.Stop or OrderKind.HoldGround)
             && u.Present && u.Target < 0 && (u.YieldFor < 0 || u.YieldFor == waiting.Id);
         // A refuge must let its unit return to its goal without crossing the destination. A start that a failed full
@@ -715,12 +765,15 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
         var heights = Navigation.MovementHeights(unit.Node,to);
         bool Conflicts(SimUnit other)
         {
-            if (other.Id == unit.Id || !other.Present) return false;
+            if (other.Id == unit.Id || !other.Present || Leaves(unit,other,bx,bz)) return false;
+            // A friend on his way holds only where he is, not his whole leg: a file on a ridge would leave one leg at a time, and two whose legs meet never.
+            if (WalksOn(unit,other,bx-ax,bz-az)) { if (Leads(unit,other,bx-ax,bz-az)) return false; long leg = IntegerMotion.Length(bx-ax,0,bz-az),first = Math.Min(leg,1_000_000); return VerticalOverlap(unit.Y,unit.Definition.BodyHeightMm,other.Y,other.Definition.BodyHeightMm)
+                && IntegerMotion.SegmentsNear(ax,az,IntegerMotion.Interpolate(ax,bx,first,leg),IntegerMotion.Interpolate(az,bz,first,leg),other.X,other.Z,other.X,other.Z,Room(unit,other)); }
             var (cx,cz) = other.TransitNode >= 0 && !other.GroundSegment ? Navigation.Center(other.Node) : (other.X,other.Z);
             var (dx,dz) = other.TransitNode >= 0 && !other.GroundSegment ? Navigation.Center(other.TransitNode) : (other.X,other.Z);
             var otherHeights = other.TransitNode >= 0 && !other.GroundSegment ? Navigation.MovementHeights(other.Node,other.TransitNode) : (other.Y,other.Y);
             if (heights.Low >= otherHeights.Item2+other.Definition.BodyHeightMm || otherHeights.Item1 >= heights.High+unit.Definition.BodyHeightMm) return false;
-            return IntegerMotion.SegmentsNear(ax,az,bx,bz,cx,cz,dx,dz,BodySeparation(unit,other));
+            return IntegerMotion.SegmentsNear(ax,az,bx,bz,cx,cz,dx,dz,Room(unit,other));
         }
         // Build-160: a point body near the move, or any unit on a graph link (the grid adds them all), can conflict.
         bool free = true;
@@ -834,7 +887,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
             if (unit.AvoidanceLockTicks > 0) unit.AvoidanceLockTicks--;
             if (unit.Health <= 0)
             {
-                if (unit.DeathCleanupTick < 0) unit.DeathCleanupTick = Tick;
+                if (unit.DeathCleanupTick < 0) { unit.DeathCleanupTick = Tick; RecordLost(unit); }
                 RememberHeroExperience(unit);
                 RememberHeroAbilities(unit);
                 unit.HerbsTargeting = false;
@@ -874,10 +927,13 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
                 unit.Goal = rest >= 0 ? rest : unit.Node;
                 unit.Path = Nav(unit).FindPath(unit.Node,unit.Goal); unit.Waypoint = 0;
             }
+            MarchOn(unit); SettleApart(unit);
             if (unit.Cooldown > 0) unit.Cooldown--;
             if (UpdateNatureControl(unit)) continue;
             AutoHealHerbs(unit);
             if (UpdateAbility(unit)) continue;
+            if (StepOut(unit)) continue;
+            if (StepAside(unit)) continue;
             if (FollowThrough(unit)) continue;
             using (SimProfiler.Time("unit gather")) UpdateGather(unit);
             UpdateStructureInteraction(unit);
@@ -901,13 +957,18 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
                 { AdvanceWideFormation(unit); unit.AvoidanceTicks = 0; unit.BlockedTicks = 3; }
                 else { unit.FreeMovement = false; RebaseGround(unit); unit.BlockedTicks = 10; }
             }
+            // One stopped by friends between two cells waits there and goes on; going back would only knot him with those behind.
+            if (unit.Target < 0 && unit.Goal >= 0 && unit.BlockedTicks >= 10 && unit.TransitNode >= 0 && !unit.GroundSegment && unit.Waypoint < unit.Path.Count && unit.Path[unit.Waypoint] == unit.TransitNode && Marching(unit))
+            { unit.SlipUntil = Tick+2*TicksPerSecond; unit.BlockedTicks = 0; }
             if (unit.Target < 0 && unit.Goal >= 0 && unit.BlockedTicks >= (unit.FreeMovement ? 3 : 10)
                 && !(unit.Definition.BodyRadiusMm>350 && !unit.Definition.IsRanged && SiegeTarget(unit)>=0))
             {
                 using var replanTime = SimProfiler.Time("blocked replan");
                 RebaseGround(unit);
                 int start = unit.Node;
-                bool avoid = !(unit.FreeMovement && unit.Definition.BodyRadiusMm > 350);
+                // On a squad's march friends part for each other: a way round them would lead off a ledge and back for ever.
+                bool marching = Marching(unit); if (marching) unit.SlipUntil = Tick+2*TicksPerSecond;
+                bool avoid = !marching && !(unit.FreeMovement && unit.Definition.BodyRadiusMm > 350);
                 // Wide-ground followers avoid bodies continuously. Their replan does not consume an occupancy
                 // map; building one here needlessly rasterized every body for every blocked unit's retry.
                 var blocked = avoid ? OccupiedNodes(unit.Id,into: _replanOccupied) : null;
@@ -923,7 +984,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
                 // others for; it rests where it stands instead.
                 if (unit.Path.Count == 0 && unit.ReturningToRest && unit.YieldFor < 0)
                 { unit.Goal = -1; unit.ReturningToRest = false; }
-                else if (unit.Path.Count == 0) RequestYield(unit);
+                else if (unit.Path.Count == 0 && !marching) RequestYield(unit);
             }
             // An unreachable replacement order can discard the old route in
             // mid-step. Finish retreating to the last center before stopping.
@@ -940,6 +1001,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
                 bool connector = !unit.FreeMovement && unit.Waypoint == 0 && nextNode != unit.Node
                     && unit.Node < Navigation.GroundCount && nextNode < Navigation.GroundCount
                     && (unit.GroundSegment ? unit.TransitNode == nextNode : !Nav(unit).IsConnected(unit.Node,nextNode));
+                if (!connector && !unit.FreeMovement && OnwardLeg(unit)) { nextNode = unit.Path[unit.Waypoint]; connector = true; }
                 if (connector)
                 {
                     if (!MoveGround(unit,nextNode,ref budget)) break;
@@ -988,6 +1050,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
                     unit.Y = Navigation.NodeHeight(nextNode); unit.Waypoint++;
                 }
             }
+            CountStall(unit);
             if (unit.Goal >= 0)
             {
                 var (gx, gz) = Navigation.Center(unit.YieldGoal >= 0 ? unit.YieldGoal : unit.Goal);
@@ -1012,7 +1075,7 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
         UpdateGlobalPowers();
         using (SimProfiler.Time("places of power")) UpdatePlacesOfPower();
         using (SimProfiler.Time("regeneration")) UpdateRegeneration();
-        using (SimProfiler.Time("outcome")) UpdateOutcome();
+        using (SimProfiler.Time("outcome")) { if (Mission == null) UpdateOutcome(); else UpdateMission(); }
         Tick++;
         foreach (var unit in ActiveUnits) unit.ShieldBreaks.RemoveAll(s => s.Until <= Tick || !unit.Present);
         _roster.RetireSettledCorpses(Tick-1);
@@ -1045,11 +1108,12 @@ public sealed partial class SimWorld(GridNavigation navigation,CombatRules? rule
         text += ":ring:"+string.Join(';',Units.Select(u => $"{u.RingActive}:{string.Join(',',u.AbilityRechargeCarry)}"));
         text += ":rangers:"+string.Join(';',Units.Select(u => $"{u.Camouflaged}:{u.TechniqueSightPpm}"));
         text += ElvenDigest();
-        text += NatureDigest();
+        text += NatureDigest(); if (Mission != null) text += SnareDigest();
         text += HeroSkillsDigest();
         text += EvilDigest();
         text += HeroExperienceDigest();
         text += HeroAbilityPurchasesDigest();
+        text += Mission?.Digest();
         if (Units.Any(u => u.MissileWardUntil >= 0)) text += ":ward:"+string.Join(';',Units.Select(u => $"{u.MissileWardPpm},{u.MissileWardUntil}"));
         if (Units.Any(u => u.BonusArmorMilli != 0)) text += ":bonus-armor:"+string.Join(';',Units.Select(u => u.BonusArmorMilli));
         if (Units.Any(u => u.TerrorArmorMilli != 0)) text += ":terror:"+string.Join(';',Units.Select(u => u.TerrorArmorMilli));

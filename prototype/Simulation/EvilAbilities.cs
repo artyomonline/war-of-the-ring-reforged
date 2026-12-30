@@ -222,7 +222,7 @@ public sealed partial class SimWorld
         if (ability.Kind is not (AbilityKind.InvisibleForce or AbilityKind.Pestilence)) return false;
         int x = source.AbilityGroundX,z = source.AbilityGroundZ,y = Navigation.NodeHeight(source.OrderDestination);
         long radius = ability.AreaRadiusMm;
-        foreach (var enemy in NearUnits(x,z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != source.Team
+        foreach (var enemy in NearUnits(x,z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,source.Team)
                      && DistanceSquared(u.X,u.Z,x,z) <= radius*radius).OrderBy(u => u.Id).ToArray())
         {
             if (Rules.Pair(source.Definition.Id,enemy.Definition.Id).Invincible) continue;
@@ -259,7 +259,7 @@ public sealed partial class SimWorld
         Apply(new(Tick,sequence,unit.Team,[unit.Id],-1,Kind:OrderKind.Stop));
         unit.Sneaking = true; unit.SneakEndTick = -1; unit.AutoEngage = false;
         AbilityEvents.Add(new(Tick,AbilityEventKind.SneakOn,unit.Id,-1,ability.Slot));
-        foreach (var enemy in ActiveUnits.Where(u => u.Team != unit.Team && u.Present && u.Target == unit.Id && !CanSeeUnit(u.Team,unit)).ToArray())
+        foreach (var enemy in ActiveUnits.Where(u => Enemies(u.Team,unit.Team) && u.Present && u.Target == unit.Id && !CanSeeUnit(u.Team,unit)).ToArray())
             if (enemy.Order is OrderKind.Attack or OrderKind.ForceAttack && enemy.OrderTarget == unit.Id)
                 Apply(new(Tick,sequence,enemy.Team,[enemy.Id],-1,Kind:OrderKind.Stop));
             else ReleaseCombat(enemy);
@@ -289,21 +289,21 @@ public sealed partial class SimWorld
         Satchels.Remove(bomb);
         var owner = Units[bomb.Owner]; long radius = bomb.Ability.AreaRadiusMm;
         AbilityEvents.Add(new(Tick,AbilityEventKind.SatchelBlast,bomb.Owner,-1,bomb.Ability.Slot,X:bomb.X,Y:bomb.Y,Z:bomb.Z));
-        foreach (var enemy in NearUnits(bomb.X,bomb.Z,bomb.Ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != bomb.Team
+        foreach (var enemy in NearUnits(bomb.X,bomb.Z,bomb.Ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,bomb.Team)
                      && DistanceSquared(u.X,u.Z,bomb.X,bomb.Z) <= radius*radius).OrderBy(u => u.Id).ToArray())
         {
             if (Rules.Pair(owner.Definition.Id,enemy.Definition.Id).Invincible) continue;
             ApplyHit(owner,enemy,-1,bomb.Ability.Slot,bomb.Ability.HealMilli,Tick,spell:true,experiencePpm:bomb.Ability.ExperiencePpm);
             ApplyKnockbackFrom(bomb.X,bomb.Z,owner,enemy,bomb.Ability);
         }
-        foreach (var site in ConstructionSites.Values.Where(s => s.Team >= 0 && s.Team != bomb.Team && s.Health > 0
+        foreach (var site in ConstructionSites.Values.Where(s => s.Team >= 0 && Enemies(s.Team,bomb.Team) && s.Health > 0
                      && DistanceSquared(s.X,s.Z,bomb.X,bomb.Z) <= (radius+s.RadiusMm)*(radius+s.RadiusMm)).OrderBy(s => s.Id).ToArray())
             DamageSite(owner,site,0,0,bomb.Ability.BuildingDamageMilli,Tick,CombatEventKind.Burn);
     }
 
     /// <summary>Torch's valid targets (SpellValidTargets: enemy buildings): a finished building of another team, still standing.</summary>
     public bool ValidTorchTarget(SimUnit unit,int siteId)
-        => ConstructionSites.TryGetValue(siteId,out var site) && site.Team >= 0 && site.Team != unit.Team && site.Complete && site.Health > 0;
+        => ConstructionSites.TryGetValue(siteId,out var site) && site.Team >= 0 && Enemies(site.Team,unit.Team) && site.Complete && site.Health > 0;
 
     /// <summary>Torch: walk into range (15 m), play the throw, and at the clip's release the torch flies at the building.</summary>
     private bool UpdateTorch(SimUnit unit,AbilityDefinition ability)
@@ -370,15 +370,14 @@ public sealed partial class SimWorld
         if (arrow.ChainTargets <= 0 || arrow.Unit < 0) return;
         var source = Units[arrow.Unit];
         var visited = arrow.Visited.Split(',',StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToHashSet();
-        var next = NearUnits(primary.X,primary.Z,arrow.ChainRangeMm).Where(u => !visited.Contains(u.Id) && u.Team >= 0 && u.Team != source.Team && u.Present
+        var next = NearUnits(primary.X,primary.Z,arrow.ChainRangeMm).Where(u => !visited.Contains(u.Id) && u.Team >= 0 && Enemies(u.Team,source.Team) && u.Present
                 && CanSeeUnit(source.Team,u) && SeparationSquared(primary,u) <= (long)arrow.ChainRangeMm*arrow.ChainRangeMm
                 && Navigation.HasLineOfFire(primary.X,primary.Y+primary.Definition.BodyHeightMm/2,primary.Z,u.X,u.Y+u.Definition.BodyHeightMm/2,u.Z))
             .OrderBy(u => SeparationSquared(primary,u)).ThenBy(u => u.Id).FirstOrDefault();
         if (next == null) return;
         var pair = Rules.Pair(source.Definition.Id,next.Definition.Id);
         long raw = arrow.RawDamageMilli+PlaceDamage(source,source.Definition.HitDamageAtRate(PlaceDamageAgainst(source,next)),ranged:true,building:false);
-        long typed = raw*Rules.DamageScale(source.Definition,next.Definition)/1_000_000;
-        long damage = pair.Invincible ? 0 : Math.Max(0,typed-(long)next.ArmorMilli*arrow.ArmorDurationPpm/1_000_000);
+        long damage = pair.Invincible ? 0 : BlowAgainst(source,next,raw,arrow.ArmorDurationPpm);
         damage = damage*arrow.ChainScalePpm/1_000_000;
         int y = primary.Y+primary.Definition.BodyHeightMm/2,targetY = next.Y+next.Definition.BodyHeightMm/2;
         long distance = IntegerMotion.SqrtCeiling(SeparationSquared(primary,next)+(long)(y-targetY)*(y-targetY));
@@ -416,13 +415,13 @@ public sealed partial class SimWorld
         foreach (var trap in Traps.ToArray())
         {
             long trigger = trap.Ability.ResponseRangeMm;
-            if (!NearUnits(trap.X,trap.Z,trap.Ability.ResponseRangeMm).Any(u => u.Present && u.Team >= 0 && u.Team != trap.Team
+            if (!NearUnits(trap.X,trap.Z,trap.Ability.ResponseRangeMm).Any(u => u.Present && u.Team >= 0 && Enemies(u.Team,trap.Team)
                     && DistanceSquared(u.X,u.Z,trap.X,trap.Z) <= trigger*trigger)) continue;
             // ONUNITENTEREDRADIUS: the cloud poisons every enemy within 10 m of the trap (the child spell's weapon: Poisons 3, 6 a second for 25 s).
             Traps.Remove(trap);
             AbilityEvents.Add(new(Tick,AbilityEventKind.TrapSprung,trap.Owner,-1,trap.Ability.Slot,X:trap.X,Y:trap.Y,Z:trap.Z));
             long cloud = trap.Ability.AreaRadiusMm;
-            foreach (var enemy in NearUnits(trap.X,trap.Z,trap.Ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != trap.Team
+            foreach (var enemy in NearUnits(trap.X,trap.Z,trap.Ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,trap.Team)
                          && DistanceSquared(u.X,u.Z,trap.X,trap.Z) <= cloud*cloud).OrderBy(u => u.Id).ToArray())
             {
                 if ((enemy.Immunities & StatusProtection.Poison) != 0 || Rules.Pair(Units[trap.Owner].Definition.Id,enemy.Definition.Id).Invincible) continue;

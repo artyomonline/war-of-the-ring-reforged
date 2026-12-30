@@ -61,11 +61,37 @@ public sealed class PackModels(LqrDatabase db,GameArchives archives)
         _built.TryRemove(relative,out _);
     }
 
+    private readonly ConcurrentDictionary<string,Dictionary<string,float>> _walkers = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Mac fork: a model that walks by itself (the small wildlife): its clips play on the spot, and how fast each travels is kept (Strides).</summary>
+    public void NameWalker(string relative,string model) { if (_named.ContainsKey(relative)) return; _walkers[relative] = []; Name(relative,model); }
+    /// <summary>Metres a second each clip of such a model travels, known once it is built.</summary>
+    public Dictionary<string,float> Strides(string relative) { Glb(relative); return _walkers.GetValueOrDefault(relative) ?? []; }
+    private static Dictionary<string,float> MarkerSpeeds(GltfModel gltf)
+    {
+        var speeds = new Dictionary<string,float>(StringComparer.OrdinalIgnoreCase); var nodes = List(gltf.Json["nodes"]).Select(Dict).ToList();
+        foreach (var animation in (gltf.Json.GetValueOrDefault("animations") as List<object?> ?? []).Select(Dict))
+        {
+            var samplers = List(animation["samplers"]).Select(Dict).ToList();
+            foreach (var channel in List(animation["channels"]).Select(Dict))
+            {
+                if ((string?)Dict(channel["target"])["path"] != "translation" || !Marker(nodes[System.Convert.ToInt32(Dict(channel["target"])["node"])])) continue; var sampler = samplers[System.Convert.ToInt32(channel["sampler"])];
+                var times = Read(gltf,System.Convert.ToInt32(sampler["input"]),1,out _,out _); var keys = Read(gltf,System.Convert.ToInt32(sampler["output"]),3,out _,out _); double took = times[^1][0]-times[0][0];
+                if (took > .01) speeds[(string)animation["name"]!] = (float)(PyMath.Hypot(keys[^1][0]-keys[0][0],keys[^1][2]-keys[0][2])/took); break;
+            }
+        }
+        return speeds;
+    }
+
     /// <summary>A pack file's model as glTF, post-processed as the import does.</summary>
     public GltfModel Build(string relative)
     {
         if (!Plan.ContainsKey(relative.Replace('\\','/')) && _named.TryGetValue(relative.Replace('\\','/'),out var named))
-            return Convert(new ModelResolver(db,archives),named.Model,extras: named.Extras);
+        {
+            var thing = Convert(new ModelResolver(db,archives),named.Model,extras: named.Extras);
+            if (_walkers.ContainsKey(relative.Replace('\\','/'))) { _walkers[relative.Replace('\\','/')] = MarkerSpeeds(thing); InPlace(thing,false,every: true); RestoreMeshes(thing.Json); }
+            if (named.Model == "MODEL_RESOURCE_ORE_PILE" || relative.Contains("campaign/look_",StringComparison.Ordinal)) RestoreMeshes(thing.Json); // its smaller heaps too
+            return thing;
+        }
         var (model,kind) = Plan[relative.Replace('\\','/')];
         var gltf = Convert(new ModelResolver(db,archives),model);
         if (kind is Kind.Unit or Kind.RangedUnit) Adapt(gltf,kind == Kind.RangedUnit);
@@ -106,7 +132,7 @@ public sealed class PackModels(LqrDatabase db,GameArchives archives)
 
     /// <summary>prototype_assets.in_place: each skeleton root's horizontal travel from J_Position's rest position is
     /// subtracted in the run and walk clips (all clips, and the bind pose's pivot, when centring); returns the clips changed.</summary>
-    public static List<string> InPlace(GltfModel gltf,bool centerPivot)
+    public static List<string> InPlace(GltfModel gltf,bool centerPivot,bool every = false)
     {
         var json = gltf.Json;
         var nodes = List(json["nodes"]).Select(Dict).ToList();
@@ -118,7 +144,7 @@ public sealed class PackModels(LqrDatabase db,GameArchives archives)
         foreach (var animation in (json.GetValueOrDefault("animations") as List<object?> ?? []).Select(Dict))
         {
             string name = (string)animation["name"]!;
-            if (!centerPivot && !name.ToLowerInvariant().Contains("_run") && !name.ToLowerInvariant().Contains("_walk")) continue;
+            if (!centerPivot && !every && !name.ToLowerInvariant().Contains("_run") && !name.ToLowerInvariant().Contains("_walk")) continue;
             var samplers = List(animation["samplers"]).Select(Dict).ToList();
             var channels = new Dictionary<int,Dictionary<string,object?>>();
             foreach (var channel in List(animation["channels"]).Select(Dict))
@@ -132,7 +158,10 @@ public sealed class PackModels(LqrDatabase db,GameArchives archives)
                 int marker = markers[0];
                 var sampler = channels.TryGetValue(marker,out var markerChannel) ? samplers[System.Convert.ToInt32(markerChannel["sampler"])] : null;
                 if (sampler != null && (sampler.GetValueOrDefault("interpolation") as string ?? "LINEAR") != "LINEAR")
+                {
+                    if (every) continue; // a creature that jumps from spot to spot stays on its own
                     throw new InvalidDataException("prototype root motion requires linear source keys");
+                }
                 List<double> times;
                 List<double[]> keys;
                 if (sampler != null)
@@ -156,6 +185,13 @@ public sealed class PackModels(LqrDatabase db,GameArchives archives)
                     var target = samplers[System.Convert.ToInt32(channels[root]["sampler"])];
                     var rootTimes = Read(gltf,System.Convert.ToInt32(target["input"]),1,out _,out _);
                     var values = Read(gltf,System.Convert.ToInt32(target["output"]),3,out var accessor,out int offset);
+                    // Mac fork: Merry, Pippin and the small animals walk on the spot in their files while the marker travels: there is nothing to take away.
+                    if (!centerPivot && values.Count > 0 && times.Count > 0)
+                    {
+                        double Most(IEnumerable<(double X,double Z)> path,double x,double z) => path.Max(p => PyMath.Hypot(p.X-x,p.Z-z));
+                        double gone = Most(times.Select(t => (Displacement(t)[0],Displacement(t)[1])),Displacement(times[0])[0],Displacement(times[0])[1]);
+                        if (gone > .3 && Most(values.Select(v => (v[0],v[2])),values[0][0],values[0][2]) < gone*.3) continue;
+                    }
                     for (int i = 0; i < Math.Min(rootTimes.Count,values.Count); i++)
                     {
                         var d = Displacement(rootTimes[i][0]);

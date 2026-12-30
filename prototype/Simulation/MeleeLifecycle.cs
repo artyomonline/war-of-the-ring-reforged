@@ -73,9 +73,7 @@ public sealed partial class SimWorld
             if (!target.Present || unit.Target != target.Id || !AttackReach(unit,unit.Node,unit.X,unit.Y,unit.Z,target)) continue;
             var pair = Rules.Pair(unit.Definition.Id,target.Definition.Id);
             int dps = (melee ? unit.MeleeWeaponDamageRate : unit.MeleeDamageRate)+PlaceDamageAgainst(unit,target);
-            long typedDps = (long)dps*Rules.DamageScale(unit.Definition,target.Definition)/1_000_000;
-            typedDps = typedDps*unit.AbilityDamageScale(target.Definition.Id)/1_000_000;
-            long rate = Math.Max(0,typedDps-target.ArmorMilli);
+            long rate = RateAgainst(unit,target,dps,!unit.Definition.FiresProjectile(unit.AttackVariant));
             long damage = pair.Invincible ? 0 : unit.Definition.HitDamage(attack,index,rate);
             damage = PlaceDamage(unit,damage,unit.Definition.FiresProjectile(unit.AttackVariant),building: false);
             if (unit.Definition.FiresProjectile(unit.AttackVariant)) ReleaseProjectile(unit,target,index,damage);

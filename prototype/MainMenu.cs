@@ -13,7 +13,7 @@ using Reforged.Presentation;
 /// field, shows in a debug session only; the items below it move up.</summary>
 public partial class MainMenu : Control
 {
-    public event Action? SkirmishChosen,SandboxChosen,SettingsChosen,ExitChosen;
+    public event Action? CampaignChosen,EvilChosen,SkirmishChosen,MultiplayerChosen,SandboxChosen,LoadChosen,SettingsChosen,ExitChosen;
 
     private static readonly Vector2 ScreenSize = new(1024,768),QuitSize = new(370,249);
     private static readonly Color Ink = new("2a1a0c"),InkHover = new("7b1406"),InkPressed = new("4a0c04"),InkDisabled = new(.165f,.1f,.047f,.38f),
@@ -24,11 +24,16 @@ public partial class MainMenu : Control
         ("mainmenu.skirmish","parchment_button_01"),
         ("mainmenu.sandbox","parchment_button_02"),
         ("mainmenu.settings","parchment_button_03"),
-        ("mainmenu.exit","parchment_button_02")];
+        ("mainmenu.exit","parchment_button_02"),
+        ("mainmenu.load","parchment_button_03"),
+        ("mainmenu.evil","parchment_button_01"),
+        ("mainmenu.multiplayer","parchment_button_04")];
+    /// <summary>The order the items stand in: Load (the last item, so the others keep their numbers) under Skirmish.</summary>
+    private static readonly int[] Order = [0,6,1,7,5,2,3,4];
     private const int SandboxItem = 2;
     /// <summary>Build-222: the Sandbox item shows only in a debug session (-Debug, -DebugMenu, smokes and captures).</summary>
     public static bool SandboxShown => DebugSession.Enabled;
-    private const float ButtonX = .6492f*1024,ButtonWidth = .2851f*1024,ButtonHeight = .0925f*768,FirstButton = .3577f*768,BulletWidth = .0505f*1024,BulletHeight = .026f*768;
+    private const float ButtonX = .6492f*1024,ButtonWidth = .2851f*1024,ButtonHeight = .0862f*768,FirstButton = .3577f*768,BulletWidth = .0505f*1024,BulletHeight = .026f*768;
 
     private readonly List<(Control Control,Rect2 Rect,bool Centered)> _places = [];
     private readonly List<(Control Control,int Size)> _fonts = [];
@@ -62,7 +67,7 @@ public partial class MainMenu : Control
         if (art.Immortal(27) is { } subtitleFont) subtitle.AddThemeFontOverride("font",subtitleFont);
         Place(subtitle,new(ButtonX,238,ButtonWidth,32)); _fonts.Add((subtitle,27));
         int row = 0;
-        for (int i = 0; i < Items.Length; i++)
+        foreach (int i in Order)
         {
             int index = i; bool shown = i != SandboxItem || SandboxShown; float top = FirstButton+row*ButtonHeight;
             if (shown) row++;
@@ -90,9 +95,12 @@ public partial class MainMenu : Control
             button.MouseEntered += () => ShowBullets(index,true);
             button.MouseExited += () => ShowBullets(index,false);
         }
-        CampaignButton.Disabled = true;
+        CampaignButton.Pressed += () => CampaignChosen?.Invoke();
+        _buttons[6].Pressed += () => EvilChosen?.Invoke();
         SkirmishButton.Pressed += () => SkirmishChosen?.Invoke();
+        _buttons[7].Pressed += () => MultiplayerChosen?.Invoke();
         SandboxButton.Pressed += () => SandboxChosen?.Invoke();
+        _buttons[5].Pressed += () => LoadChosen?.Invoke();
         SettingsButton.Pressed += () => SettingsChosen?.Invoke();
         ExitButton.Pressed += () => ShowQuit(true);
 
@@ -104,12 +112,12 @@ public partial class MainMenu : Control
         var box = new Control { MouseFilter = MouseFilterEnum.Ignore }; _quit.AddChild(box); _places.Add((box,new(Vector2.Zero,QuitSize),true));
         Place(box,new TextureRect { Texture = art.Art("console_dialog_quit_acknowledgement_g_box"),MouseFilter = MouseFilterEnum.Ignore,
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,StretchMode = TextureRect.StretchModeEnum.Scale },new(Vector2.Zero,QuitSize));
-        var question = new Label { Text = GameText.T("mainmenu.quit_question"),HorizontalAlignment = HorizontalAlignment.Center,VerticalAlignment = VerticalAlignment.Center,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,MouseFilter = MouseFilterEnum.Ignore };
+        var question = new Label { Text = GameText.T("mainmenu.quit_question"),HorizontalAlignment = HorizontalAlignment.Center,VerticalAlignment = VerticalAlignment.Center, MouseFilter = MouseFilterEnum.Ignore };
         question.AddThemeColorOverride("font_color",Highlight); question.AddThemeColorOverride("font_shadow_color",Shadow);
         question.AddThemeConstantOverride("shadow_offset_x",2); question.AddThemeConstantOverride("shadow_offset_y",2);
         if (art.Immortal(20) is { } questionFont) question.AddThemeFontOverride("font",questionFont);
-        Place(box,question,new(56,78,258,48)); _fonts.Add((question,20));
+        // No word wrap: with it the bitmap font drew nothing at all and the box asked nothing.
+        question.AddThemeConstantOverride("line_spacing",-7); Place(box,question,new(56,76,258,48)); _fonts.Add((question,20));
         _quitOk = QuitItem(box,GameText.T("button.ok"),134,() => ExitChosen?.Invoke());
         _quitCancel = QuitItem(box,GameText.T("button.cancel"),169,() => ShowQuit(false));
         if (!art.Available)
@@ -118,7 +126,7 @@ public partial class MainMenu : Control
             missing.AddThemeColorOverride("font_color",Engraved); missing.AddThemeColorOverride("font_shadow_color",Shadow);
             Place(missing,new(ButtonX-200,FirstButton+row*ButtonHeight+20,ButtonWidth+220,28)); _fonts.Add((missing,15));
         }
-        Resize(); GetViewport().SizeChanged += Resize;
+        Resize(); GetViewport().SizeChanged += Resize; if (OS.GetCmdlineUserArgs().Contains("--show-quit")) ShowQuit(true);
     }
 
     public override void _ExitTree() => GetViewport().SizeChanged -= Resize;

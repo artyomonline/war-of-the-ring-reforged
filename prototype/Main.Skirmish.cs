@@ -20,9 +20,11 @@ public partial class Main
         var body = _world!.Navigation.ForBody(definition.BodyRadiusMm,definition.BodyHeightMm);
         var taken = _world.Units.Where(u => u.Health > 0).Select(u => u.Node).ToHashSet();
         // A side's first worker takes the nearest free cell; the importer already put its cell on the base's ground.
-        int anchor = _world.Units.FirstOrDefault(u => u.Team == team)?.Node ?? -1;
+        int anchor = _campaign != null ? -1 : _world.Units.FirstOrDefault(u => u.Team == team)?.Node ?? -1;
         int resolved = body.CanStand(cell) && !taken.Contains(cell) && (anchor < 0 || body.IsConnected(cell,anchor))
             ? cell : body.Nearest(cell,taken,connectedTo: anchor);
+        // Mac fork: a mission's map stands some units closer than their bodies allow here: the later one steps aside.
+        for (int tries = 0; _campaign != null && resolved >= 0 && tries < 400 && !_world.FitsAt(team,resolved,definition); tries++) { taken.Add(resolved); resolved = body.Nearest(cell,taken); }
         if (resolved < 0) throw new InvalidOperationException("No free ground for a start worker");
         return resolved;
     }
@@ -48,7 +50,7 @@ public partial class Main
             var model = TurnModel(LoadGlb(file,_teamColors[team]),start.Building); root.AddChild(model);
             // Restored building models carry every source state; show the healthy one.
             var appearance = ReadAppearance(file);
-            new Reforged.Rendering.UnitAppearance(model,appearance).Apply(BuildingStateClips(appearance)[3],0);
+            var whole = BuildingStateClips(appearance)[3]; new Reforged.Rendering.UnitAppearance(model,appearance).Apply(whole.Clip,0,whole.State);
             AddChild(root); _buildingViews.Add(root);
             int obstacle = start.Footprint;
             RegisterStructure(obstacle,team,start.Building,root);
@@ -70,10 +72,13 @@ public partial class Main
         await LoadingStep("loading.production",.84f);
         LoadSkirmishProduction(data);
         LoadSkirmishResearch(data);
+        if (_campaign != null) await LoadCampaignBuildings();
         if (_sandboxMap) { await LoadingStep("loading.sandbox_bases",.86f); PrepareSandboxMap(); }
         await LoadingStep("loading.bots",.9f);
         LoadSkirmishAi(data);
+        SealAlliances();
         StartFogOfWar();
+        if (_campaign != null) StartMission();
         FrameStartBase();
         ApplySkirmishHud(_commands);
     }
@@ -137,6 +142,7 @@ public partial class Main
             int x = start.X,z = start.Z,footprint = start.Footprint;
             _world.DropOffs.Add(new(team,x,z,SkirmishInteractionRadius(footprint,x,z),footprint));
         }
+        foreach (int team in CampaignTeams) _world!.Economies.Add(team,new(0,0,economy.GetProperty("food_capacity").GetInt32(),economy.GetProperty("ore_capacity").GetInt32()));
         foreach (var resource in data.GetProperty("resources").EnumerateArray())
         {
             string kind = resource.GetProperty("kind").GetString()!;
@@ -183,7 +189,7 @@ public partial class Main
     /// <summary>Work envelope from the footprint's farthest corner (millimeters from the building center).</summary>
     private int InteractionRadius(double extent)
     {
-        int body = _world!.Units.Where(u => _world.Workers.ContainsKey(u.Definition.Name)).Max(u => u.Definition.BodyRadiusMm);
+        int body = _world!.Units.Where(u => _world.Workers.ContainsKey(u.Definition.Name)).Select(u => u.Definition.BodyRadiusMm).DefaultIfEmpty(_world.Workers.Keys.Where(_world.Rules.Units.ContainsKey).Max(n => _world.Rules.Units[n].BodyRadiusMm)).Max();
         // Conservative collision rasterization needs a body radius and one grid cell beyond the footprint.
         return (int)Math.Ceiling(extent)+body+_world.Navigation.CellSize;
     }

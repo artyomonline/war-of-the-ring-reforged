@@ -5,12 +5,12 @@ using Reforged.Simulation;
 public partial class CommandPanel
 {
     public event Action? PlacePowerChosen;
-    private Button _placePowerButton = null!;
+    private Button _placePowerButton = null!; private RechargeSweep _placeSweep = null!;
     public Button PlacePowerButton => _placePowerButton;
 
     private void CreatePlacePowerControls()
     {
-        _placePowerButton = ActionButton(0);
+        _placePowerButton = ActionButton(0); _placeSweep = new RechargeSweep { Position = new(2,2),Size = _placePowerButton.Size-new Vector2(4,4) }; _placePowerButton.AddChild(_placeSweep); _placePowerButton.MoveChild(_placeSweep,0);
         _placePowerButton.Pressed += () => PlacePowerChosen?.Invoke();
     }
 
@@ -22,6 +22,8 @@ public partial class CommandPanel
         _placePowerButton.Icon = _art.GetValueOrDefault(power.Icon);
         _placePowerButton.Disabled = observing || !world.CanUsePlacePower(PlayerTeam,place.Id,out _);
         world.CanUsePlacePower(PlayerTeam,place.Id,out string reason);
+        int remaining = place.ReadyAt-world.Tick; bool sweeps = _placeSweep.Show(remaining > 0 && place.Owner == PlayerTeam ? Dark(power.Icon) : null,1-remaining/(float)Math.Max(1,Math.Max(remaining,power.RechargeTicks)));
+        _placePowerButton.AddThemeColorOverride("icon_disabled_color",sweeps ? Colors.White : new Color(.4f,.4f,.4f,.65f));
         _placePowerButton.TooltipText = HudTip.Make(HudTip.Keyed(place.Name,"Q"),null,PlacePowerText(power),
             GameText.Labeled("tip.cooldown",SecondsValue(power.RechargeTicks)),reason);
     }

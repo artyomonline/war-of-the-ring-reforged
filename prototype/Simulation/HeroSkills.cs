@@ -47,7 +47,7 @@ public sealed partial class SimWorld
         if (ApplyEvilCast(source,ability,target) is { } evil) return evil;
         if (ability.Kind is AbilityKind.Sunder or AbilityKind.BlindingLight)
         {
-            foreach (var enemy in NearUnits(source.X,source.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != source.Team
+            foreach (var enemy in NearUnits(source.X,source.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,source.Team)
                          && SeparationSquared(source,u) <= (long)ability.AreaRadiusMm*ability.AreaRadiusMm).OrderBy(u => u.Id).ToArray())
             {
                 if ((enemy.Immunities & StatusProtection.Stun) != 0) continue;
@@ -63,6 +63,24 @@ public sealed partial class SimWorld
             target.FlameShield = new(source.Id,ability,Tick+ability.DurationTicks);
             AbilityEvents.Add(new(Tick,AbilityEventKind.FlameShield,source.Id,target.Id,ability.Slot));
             return true;
+        }
+        // Mac fork: the campaign's own heroes. The horn hurts and throws back every enemy about its blower; the might of the Rohirrim
+        // strengthens the arm of his riders.
+        if (ability.Kind == AbilityKind.Horn)
+        {
+            foreach (var enemy in NearUnits(source.X,source.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,source.Team)
+                         && SeparationSquared(source,u) <= (long)ability.AreaRadiusMm*ability.AreaRadiusMm).OrderBy(u => u.Id).ToArray())
+            {
+                if (Rules.Pair(source.Definition.Id,enemy.Definition.Id).Invincible) continue;
+                HeroDamage(source,enemy,ability,ability.HealMilli); ApplyHeroKnockback(source,enemy,ability);
+            }
+            AbilityEvents.Add(new(Tick,AbilityEventKind.Horn,source.Id,source.Id,ability.Slot)); return true;
+        }
+        if (ability.Kind == AbilityKind.Might)
+        {
+            foreach (var ally in NearUnits(source.X,source.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team == source.Team && ability.BonusTargets?.Contains(u.Definition.Id) != false
+                         && SeparationSquared(source,u) <= (long)ability.AreaRadiusMm*ability.AreaRadiusMm)) ally.SavageInfluence = new(source.Id,ability,Tick+ability.DurationTicks);
+            AbilityEvents.Add(new(Tick,AbilityEventKind.Might,source.Id,source.Id,ability.Slot)); return true;
         }
         if (ability.Kind != AbilityKind.Trueshot) return false;
         int attack = Array.FindIndex(source.Definition.Attacks,a => !a.Melee);
@@ -83,7 +101,7 @@ public sealed partial class SimWorld
         if (ability.Kind == AbilityKind.RainOfFire)
             HeroAreas.Add(new(source.Id,source.Team,ability,x,y,z,Tick+ability.DelayTicks));
         else
-            foreach (var enemy in NearUnits(x,z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != source.Team
+            foreach (var enemy in NearUnits(x,z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,source.Team)
                          && DistanceSquared(u.X,u.Z,x,z) <= (long)ability.AreaRadiusMm*ability.AreaRadiusMm).OrderBy(u => u.Id).ToArray())
             {
                 if (enemy.Order == OrderKind.UseAbility) Apply(new(Tick,_sequence++,enemy.Team,[enemy.Id],-1,Kind:OrderKind.Stop));
@@ -103,7 +121,7 @@ public sealed partial class SimWorld
         foreach (var area in HeroAreas.Where(a => a.Impact <= Tick).ToArray())
         {
             var source = Units[area.Source]; var ability = area.Ability;
-            foreach (var enemy in NearUnits(area.X,area.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != area.Team
+            foreach (var enemy in NearUnits(area.X,area.Z,ability.AreaRadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,area.Team)
                          && DistanceSquared(u.X,u.Z,area.X,area.Z) <= (long)ability.AreaRadiusMm*ability.AreaRadiusMm).OrderBy(u => u.Id).ToArray())
             {
                 if (enemy.Present && !Rules.Pair(source.Definition.Id,enemy.Definition.Id).Invincible)
@@ -112,7 +130,7 @@ public sealed partial class SimWorld
                     enemy.HeroBurns.Add(new(source.Id,ability,Tick+ability.DurationTicks));
                 }
             }
-            foreach (var site in ConstructionSites.Values.Where(s => s.Team >= 0 && s.Team != area.Team && s.Health > 0
+            foreach (var site in ConstructionSites.Values.Where(s => s.Team >= 0 && Enemies(s.Team,area.Team) && s.Health > 0
                          && DistanceSquared(s.X,s.Z,area.X,area.Z) <= (long)ability.AreaRadiusMm*ability.AreaRadiusMm).ToArray())
             {
                 if (site.Health > 0 && BuildingFireRules.TryGetValue(SiteRules(site).Name,out var fire))
@@ -134,11 +152,11 @@ public sealed partial class SimWorld
             foreach (var burn in unit.HeroBurns.ToArray()) HeroDamage(Units[burn.Source],unit,burn.Ability,burn.Ability.DpsMilli/TicksPerSecond);
             if (!unit.Present || unit.FlameShield is not { } shield) continue;
             int radius = shield.Ability.AreaRadiusMm;
-            foreach (var enemy in NearUnits(unit.X,unit.Z,radius).Where(u => u.Present && u.Team >= 0 && u.Team != unit.Team
+            foreach (var enemy in NearUnits(unit.X,unit.Z,radius).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,unit.Team)
                          && SeparationSquared(unit,u) <= (long)radius*radius).OrderBy(u => u.Id).ToArray())
                 if (!flameTargets.TryGetValue(enemy.Id,out var previous) || previous.Ability.DpsMilli < shield.Ability.DpsMilli)
                     flameTargets[enemy.Id] = (Units[shield.Source],shield.Ability);
-            foreach (var site in ConstructionSites.Values.Where(s => s.Health > 0 && s.Team >= 0 && s.Team != unit.Team
+            foreach (var site in ConstructionSites.Values.Where(s => s.Health > 0 && s.Team >= 0 && Enemies(s.Team,unit.Team)
                          && DistanceSquared(s.X,s.Z,unit.X,unit.Z) <= (long)(radius+s.RadiusMm)*(radius+s.RadiusMm)))
                 if (!flameSites.TryGetValue(site.Id,out var previous) || previous.Ability.DpsMilli < shield.Ability.DpsMilli)
                     flameSites[site.Id] = (Units[shield.Source],shield.Ability);
@@ -183,7 +201,7 @@ public sealed partial class SimWorld
 
     public bool ValidCaptureTarget(SimUnit unit,AbilityDefinition ability,int siteId)
         => ability.Kind == AbilityKind.Torch ? ValidTorchTarget(unit,siteId)
-            : ability.BuildingTarget && ConstructionSites.TryGetValue(siteId,out var site) && site.Team >= 0 && site.Team != unit.Team
+            : ability.BuildingTarget && ConstructionSites.TryGetValue(siteId,out var site) && site.Team >= 0 && Enemies(site.Team,unit.Team)
             && site.Complete && site.Health > 0 && !site.Upgrading && ability.CaptureBuildings?.Contains(site.Building) == true;
 
     private void BeginCapture(SimUnit unit,AbilityDefinition ability,SimCommand command,bool activating)
@@ -212,7 +230,12 @@ public sealed partial class SimWorld
         if (unit.GuardPlanTick < 0 || Tick-unit.GuardPlanTick >= TicksPerSecond)
         {
             unit.GuardPlanTick = Tick;
-            if (!PlanEconomyRoute(unit,area,allowed:n => ClearStructureSpot(unit,n))) { Finish(); return true; }
+            if (!PlanEconomyRoute(unit,area,allowed:n => ClearStructureSpot(unit,n)))
+            {
+                // No way there (a mission keeps a pass shut, a wall stands): as with any order, he goes as near as he can.
+                if (unit.Goal >= 0) return false; int near = Nav(unit).Nearest(Navigation.Cell(site.X,site.Z),radius: 64,connectedTo: unit.Node); if (near < 0 || near == unit.Node) { Finish(); return true; }
+                var (nx,nz) = Navigation.Center(near); if (DistanceSquared(unit.X,unit.Z,nx,nz) < 3000L*3000) { Finish(); return true; } unit.OrderDestination = near; PlanOrderRoute(unit,near);
+            }
         }
         return false;
     }

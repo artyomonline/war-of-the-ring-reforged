@@ -210,7 +210,7 @@ public sealed class LqrDatabase
         foreach (string file in Directory.EnumerateFiles(Folder).Where(f => System.IO.Path.GetExtension(f).Equals(".lqr",StringComparison.OrdinalIgnoreCase)))
             files[System.IO.Path.GetFileNameWithoutExtension(file).ToLowerInvariant()] = file;
         Files = files;
-        foreach (var (key,file) in files) _tables[key] = new(() => LqrTable.Load(file));
+        foreach (var (key,file) in files) _tables[key] = new(() => Balance101.Apply(key,LqrTable.Load(file)));
         string project = System.IO.Path.Combine(Folder,"Rings.lrp");
         TableIds = File.Exists(project) ? ReadProject(File.ReadAllBytes(project),project) : new Dictionary<int,string>();
     }

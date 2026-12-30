@@ -40,13 +40,35 @@ public static class GamePaths
         {
             foreach (string arg in OS.GetCmdlineUserArgs())
                 if (arg.StartsWith("--install=")) yield return arg[10..];
+            yield return OwnData();
             yield return Launcher.Chosen;
             yield return Launcher.SavedFolder();
             yield return System.Environment.GetEnvironmentVariable("REFORGED_INSTALL");
+            yield return MacData();
             yield return System.IO.Path.Combine(Root,"TLOTR - War of the Ring");
         }
         foreach (string? folder in Candidates())
             if (folder is { Length: > 0 } && IsInstall(folder)) return System.IO.Path.GetFullPath(folder);
+        return null;
+    }
+
+    /// <summary>The ready package: the original's data within the .app itself (Contents/Resources), or null.</summary>
+    public static string? OwnData()
+    {
+        string data = System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(OS.GetExecutablePath()) ?? ".","..","Resources","War of the Ring Data"));
+        return IsInstall(data) ? data : null;
+    }
+
+    /// <summary>Mac build: "War of the Ring Data" beside the .app, or null.</summary>
+    public static string? MacData()
+    {
+        if (OS.GetName() != "macOS") return null;
+        for (var folder = new System.IO.DirectoryInfo(System.IO.Path.GetDirectoryName(OS.GetExecutablePath())!); folder != null; folder = folder.Parent)
+            if (folder.Name.EndsWith(".app",StringComparison.OrdinalIgnoreCase) && folder.Parent is { } parent)
+            {
+                string data = System.IO.Path.Combine(parent.FullName,"War of the Ring Data");
+                return IsInstall(data) ? data : null;
+            }
         return null;
     }
 
@@ -58,6 +80,8 @@ public static class GamePaths
         foreach (string arg in OS.GetCmdlineUserArgs())
             if (arg.StartsWith("--data=")) return System.IO.Path.GetFullPath(arg[7..]);
         if (!Exported) return System.IO.Path.GetFullPath(ProjectSettings.GlobalizePath("res://.."));
+        // Mac build: an .app must not be written into, so reports go to the user's own data folder.
+        if (OS.GetName() == "macOS") return System.IO.Path.GetFullPath(OS.GetUserDataDir());
         string start = System.IO.Path.GetDirectoryName(OS.GetExecutablePath())!;
         for (var folder = new System.IO.DirectoryInfo(start); folder != null; folder = folder.Parent)
             if (System.IO.File.Exists(System.IO.Path.Combine(folder.FullName,"prototype","project.godot"))) return folder.FullName;

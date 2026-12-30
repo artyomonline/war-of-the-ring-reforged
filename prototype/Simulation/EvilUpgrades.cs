@@ -108,7 +108,7 @@ public sealed partial class SimWorld
         foreach (var unit in mine.Where(u=>!u.Definition.Hero && u.Present && !u.Casting && u.Order is not (OrderKind.UseAbility or OrderKind.Build or OrderKind.PlaceBuilding)))
             foreach (var ability in unit.EnabledAbilities.Where(a=>!a.Passive && unit.AbilityReadyAt[a.Slot]<=Tick))
             {
-                var enemies=NearUnits(unit.X,unit.Z,Math.Max(ability.RangeMm,ability.AreaRadiusMm)).Where(e=>e.Present && e.Team>=0 && e.Team!=ai.Team
+                var enemies=NearUnits(unit.X,unit.Z,Math.Max(ability.RangeMm,ability.AreaRadiusMm)).Where(e=>e.Present && e.Team>=0 && Enemies(e.Team,ai.Team)
                     && CanSeeUnit(ai.Team,e) && !Rules.Pair(unit.Definition.Id,e.Definition.Id).Invincible).OrderBy(e=>e.Id).ToArray();
                 if (ability.Kind==AbilityKind.PoisonDart && CanAffordAbility(unit,ability))
                 {

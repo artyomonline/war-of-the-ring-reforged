@@ -11,6 +11,21 @@ public sealed class MatchRecord
     public SortedDictionary<string,int> BuildingKills { get; } = new(StringComparer.Ordinal);
     public SortedDictionary<string,int> BuildingLosses { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>What the original's report after a battle counts (StatTypes): soldiers and heroes apart, a worker lost among the units lost.</summary>
+    public int EnemiesKilled { get; internal set; }
+    public int UnitsLost { get; internal set; }
+    public int UnitsTrained { get; internal set; }
+    public int WorkersHired { get; internal set; }
+    public int BuildingsBuilt { get; internal set; }
+    public int BuildingsLost { get; internal set; }
+    public int BuildingsRazed { get; internal set; }
+    public int TowersBuilt { get; internal set; }
+    public int HeroesSummoned { get; internal set; }
+    public int HeroesLost { get; internal set; }
+    public int HeroesKilled { get; internal set; }
+    public int FatePowersCast { get; internal set; }
+    public int UpgradesBuilt { get; internal set; }
+
     internal static void Add(SortedDictionary<string,int> tally,string name) => tally[name] = tally.GetValueOrDefault(name)+1;
 }
 
@@ -27,6 +42,8 @@ public sealed partial class SimWorld
         RememberHeroExperience(victim);
         MatchRecord.Add(Record(victim.Team).UnitLosses,victim.Definition.DisplayName);
         if (killer >= 0 && killer != victim.Team) MatchRecord.Add(Record(killer).UnitKills,victim.Definition.DisplayName);
+        bool credited = killer >= 0 && Enemies(killer,victim.Team);
+        if (credited) { if (victim.Definition.Hero) Record(killer).HeroesKilled++; else Record(killer).EnemiesKilled++; }
     }
 
     private void RecordRazed(int killer,ConstructionSite site)
@@ -34,5 +51,22 @@ public sealed partial class SimWorld
         string name = SiteRules(site).DisplayName+(site.Complete ? "" : " (foundation)");
         MatchRecord.Add(Record(site.Team).BuildingLosses,name);
         if (killer != site.Team) MatchRecord.Add(Record(killer).BuildingKills,name);
+        if (site.Complete) { Record(site.Team).BuildingsLost++; if (Enemies(killer,site.Team)) Record(killer).BuildingsRazed++; }
     }
+
+    /// <summary>Every death counts, whoever dealt it: in a recording of Clearing the Way the elves lose all 57 they ever had, three of them to nobody.</summary>
+    private void RecordLost(SimUnit unit) { if (Mission?.Removed.Contains(unit.Id) == true) return; if (unit.Definition.Hero) Record(unit.Team).HeroesLost++; else Record(unit.Team).UnitsLost++; }
+
+    /// <summary>Every unit a side is given counts as trained, those the map and the script bring too: the same recording's 43 soldiers and 3 workers
+    /// are the 21 of the map and the 25 its script sent by then.</summary>
+    private void RecordTrained(SimUnit unit) => CountTrained(unit,1);
+    /// <summary>An actor a scene took off the field again was never the side's: neither raised nor lost.</summary>
+    internal void UnrecordTrained(SimUnit unit) => CountTrained(unit,-1);
+    private void CountTrained(SimUnit unit,int by)
+    {
+        var record = Record(unit.Team);
+        if (unit.Definition.Hero) record.HeroesSummoned += by; else if (Workers.ContainsKey(unit.Definition.Name) || unit.Definition.Name.EndsWith("_WORKER") || unit.Definition.Name == "UNIT_E_GOBLIN_SLAVE") record.WorkersHired += by; else record.UnitsTrained += by;
+    }
+
+    private void RecordBuilt(ConstructionSite site) { if (site.Building != null && Defenses.ContainsKey(site.Building)) Record(site.Team).TowersBuilt++; else Record(site.Team).BuildingsBuilt++; }
 }

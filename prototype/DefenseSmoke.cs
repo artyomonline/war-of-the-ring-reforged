@@ -51,7 +51,7 @@ public partial class Main
             case 0:
                 if (_defenseStep++ == 0) { world.Economies[0].FoodMilli += 300_000; world.Economies[0].OreMilli += 300_000; world.InstantBuildTeams.Add(0); break; }
                 if (_defenseStep == 2) { PushKey(Key.Key1); _focus = PositionOf(citadel.X,citadel.Z); UpdateCamera(); break; }
-                if (_defenseStep == 4) { Click(_commands.BuildButton.GetGlobalRect().GetCenter()); break; }
+                if (_defenseStep == 4) { break; }
                 if (_defenseStep == 5) { _defenseCell = VisiblePlacementCells(SmokeTower)[0]; Click(_commands.ConstructionButton(SmokeTower).GetGlobalRect().GetCenter()); break; }
                 if (_defenseStep == 7) { Click(PlacementPoint(_defenseCell)); break; }
                 if (_defenseStep == 9)

@@ -7,7 +7,7 @@ public partial class CommandPanel
     public event Action? GlobalAbilitiesChosen;
     public event Action<int>? GlobalPowerChosen;
     public event Action? GlobalAbilitiesClosed;
-    private readonly Button[] _globalButtons = new Button[5];
+    private readonly Button[] _globalButtons = new Button[5]; private readonly RechargeSweep[] _globalSweeps = new RechargeSweep[5];
     private readonly Dictionary<string,(Texture2D[] Frames,int FrameMs)> _fateOrbs = [];
     private (Texture2D[] Frames,int FrameMs) _fateOrb;
     private double _fateAnimationMs = -1;
@@ -29,7 +29,7 @@ public partial class CommandPanel
         _fateButton.AddChild(_fateIcon);
         _fateText = Counter("0",Vector2.Zero,new(30,30),17,HorizontalAlignment.Center);
         _fateText.AddThemeColorOverride("font_outline_color",new Color("14202b")); _fateText.AddThemeConstantOverride("outline_size",4);
-        _fateButton.AddChild(_fateText);
+        _fateButton.AddChild(_fateText); _fateText.Visible = false;
         _fateButton.TooltipText = HudTip.Make(GameText.T("resource.fate"),null,GameText.T("fate.progress",0),GameText.T("fate.click"));
         _fateButton.Pressed += () => {
             _fateAnimationMs = 0;
@@ -47,8 +47,19 @@ public partial class CommandPanel
             var button = ActionButton(slot);
             button.ToggleMode = true;
             button.Pressed += () => GlobalPowerChosen?.Invoke(chosen);
-            _globalButtons[slot] = button;
+            _globalButtons[slot] = button; _globalSweeps[slot] = new RechargeSweep { Position = new(2,2),Size = button.Size-new Vector2(4,4) }; button.AddChild(_globalSweeps[slot]); button.MoveChild(_globalSweeps[slot],0);
         }
+    }
+
+    /// <summary>The stars held stand in a row under the orb, one for each, as in the original (no figure on the orb).</summary>
+    private readonly List<TextureRect> _stars = []; private int _starsShown = -1;
+    private const float StarSize = 15,StarStep = 16.8f,StarRoom = 118;
+    private void ShowStars(int fate)
+    {
+        if (fate > _starsShown && _starsShown >= 0) _fateAnimationMs = 0; // the orb flares as one comes
+        if (fate == _starsShown) return; _starsShown = fate; float step = Math.Min(StarStep,fate > 1 ? (StarRoom-StarSize)/(fate-1) : StarStep),left = 510-(step*(fate-1)+StarSize)/2;
+        while (_stars.Count < fate) { var star = new TextureRect { Size = new(StarSize,StarSize),ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,MouseFilter = MouseFilterEnum.Ignore }; _content.AddChild(star); _stars.Add(star); }
+        for (int i = 0; i < _stars.Count; i++) { _stars[i].Visible = i < fate; _stars[i].Position = new(left+i*step,39); _stars[i].Texture = _art.GetValueOrDefault(EvilSkin ? "console_e_powerchit" : "console_g_powerchit") ?? _art.GetValueOrDefault("console_g_powerchit"); }
     }
 
     private Texture2D LoadFateOrb(string name,Texture2D sheet,int count,int frameMs)
@@ -77,6 +88,7 @@ public partial class CommandPanel
         _fateIcon.Texture = frames[frame];
     }
 
+    public void OpenGlobalAbilities() { if (GlobalAbilitiesOpen) return; GlobalAbilitiesOpen = true; GlobalAbilitiesChosen?.Invoke(); }
     public void CloseGlobalAbilities()
     {
         bool wasOpen = GlobalAbilitiesOpen;
@@ -107,6 +119,7 @@ public partial class CommandPanel
             button.SetPressedNoSignal(pending == slot);
             int remaining = _world.GlobalCooldown(PlayerTeam,power.Id);
             int seconds = SimWorld.TicksPerSecond;
+            bool sweeps = _globalSweeps[slot].Show(remaining > 0 ? Dark(power.Icon) : null,1-remaining/(float)Math.Max(1,Math.Max(remaining,power.RechargeTicks))); if (sweeps) button.AddThemeColorOverride("icon_disabled_color",Colors.White); else button.AddThemeColorOverride("icon_disabled_color",new Color(.4f,.4f,.4f,.65f));
             if (remaining > 0) reason = GameText.T("fate.recharging",(remaining+seconds-1)/seconds);
             // Build-184: the power's name and the install's description, the Fate cell and the recharge time.
             button.TooltipText = HudTip.Make(HudTip.Keyed(power.Name,GridKeys[slot].ToString()),HudTip.FateCost(power.FateCost),

@@ -44,6 +44,7 @@ public partial class Main
     {
         var world = _world!;
         foreach (var start in OpenBases(data)) world.TeamFactions[start.GetProperty("team").GetInt32()] = FactionOfTeam(start.GetProperty("team").GetInt32());
+        foreach (int team in CampaignTeams) world.TeamFactions[team] = FactionOfTeam(team);
         // Each side's technology building (the Citadel, the Fortress), for the bots' upgrades.
         if (_cacheFiles.Root.TryGetProperty("factions",out var sides))
             foreach (var side in sides.EnumerateObject().Where(s => world.Seated(s.Name) && s.Value.TryGetProperty("tech_root",out _)))
@@ -75,7 +76,7 @@ public partial class Main
     /// <summary>The units a side starts with beside its workers (the Evil Slavemaster), at the free cells nearest the first worker.</summary>
     private void SpawnFactionStartUnits()
     {
-        if (!_skirmish) return;
+        if (!_skirmish || _campaign != null) return;
         var factions = _cacheFiles.Root.GetProperty("factions");
         foreach (var team in _world!.Units.Select(u => u.Team).Distinct().Order().ToArray())
         {

@@ -65,10 +65,10 @@ public partial class Main
                     && _lastLoadSteps.Contains("loading.menu_scene") && _lastLoadSteps.Contains("loading.army");
                 MenuChecks["menu_lists_the_five_items"] = Enumerable.Range(0,5).Select(i => menu.ItemButton(i).Text).SequenceEqual(new[] {"campaign","skirmish","sandbox","settings","exit"}.Select(k => GameText.T("mainmenu."+k)))
                     && MainMenu.SandboxShown && Enumerable.Range(0,5).All(i => menu.ItemButton(i).Visible)
-                    && menu.CampaignButton.Disabled && Enumerable.Range(1,4).All(i => !menu.ItemButton(i).Disabled);
+                    && Enumerable.Range(0,5).All(i => !menu.ItemButton(i).Disabled);
                 var art = FrontEndArt.Shared;
                 MenuChecks["menu_uses_original_art_and_font"] = art.Available && art.Art("parchment_button_01") != null && art.Art("lotr_wotr_logo") != null
-                    && art.Art("menu_bullet_left") != null && art.Immortal(24) is FontFile { FixedSize: 24 } && art.Immortal(13) is FontFile { FixedSize: 16 }
+                    && art.Art("menu_bullet_left") != null && art.Immortal(24) is FontFile { FixedSize: 96 } && art.Immortal(13) is FontFile { FixedSize: 64 }
                     && menu.GetNode<Label>("ReforgedSubtitle") is { Text: "Reforged",Visible: true };
                 MenuChecks["menu_plays_menu_music"] = _audio.MusicPlaying && _audio.MusicContext == Reforged.Presentation.MusicContext.Menu;
                 break;
@@ -79,7 +79,7 @@ public partial class Main
                 MenuChecks["hovered_item_shows_bullets"] = skirmishLit;
                 break;
             case 6: Hover(menu.CampaignButton.GetGlobalRect().GetCenter()); break;
-            case 7: MenuChecks["hovered_item_shows_bullets"] &= !menu.BulletsShown(0) && !menu.BulletsShown(1); PressButton(menu.ExitButton); break;
+            case 7: MenuChecks["hovered_item_shows_bullets"] &= menu.BulletsShown(0) && !menu.BulletsShown(1); PressButton(menu.ExitButton); break;
             case 8: ReleaseButton(menu.ExitButton); break;
             case 9: MenuChecks["exit_asks_first"] = menu.QuitOpen; PressButton(menu.QuitCancelButton); break;
             case 10: ReleaseButton(menu.QuitCancelButton); break;

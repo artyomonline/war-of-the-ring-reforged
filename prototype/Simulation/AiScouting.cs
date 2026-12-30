@@ -49,9 +49,9 @@ public sealed partial class SimWorld
 
     /// <summary>The enemy buildings the bot's side knows to stand (all of them without fog).</summary>
     private ConstructionSite[] AiKnownSites(AiPlayer ai) => [.. ConstructionSites.Values
-        .Where(s => s.Team >= 0 && s.Team != ai.Team && s.Health > 0 && KnowsSite(ai.Team,s))];
+        .Where(s => s.Team >= 0 && Enemies(s.Team,ai.Team) && s.Health > 0 && (Mission != null && s.Team == 0 || KnowsSite(ai.Team,s)))]; // a mission sends its commander after the player's camp
 
-    private bool AiOpponentsLeft(AiPlayer ai) => Contenders.Any(t => t != ai.Team && !DefeatedTeams.Contains(t));
+    private bool AiOpponentsLeft(AiPlayer ai) => Contenders.Any(t => (Mission != null ? t != ai.Team : Enemies(ai.Team,t)) && !DefeatedTeams.Contains(t));
 
     /// <summary>Where the enemy is believed to be from (x, z): the nearest known enemy building, else the nearest start
     /// position of another side (public map knowledge), else null.</summary>
@@ -59,7 +59,7 @@ public sealed partial class SimWorld
     {
         if (AiKnownSites(ai).OrderBy(s => DistanceSquared(SitePosition(s).X,SitePosition(s).Z,x,z)).ThenBy(s => s.Id).FirstOrDefault() is { } site)
             return SitePosition(site);
-        var start = StartStructures.Where(s => s.Team != ai.Team && !DefeatedTeams.Contains(s.Team))
+        var start = StartStructures.Where(s => Enemies(s.Team,ai.Team) && !DefeatedTeams.Contains(s.Team))
             .OrderBy(s => DistanceSquared(s.X,s.Z,x,z)).ThenBy(s => s.Team).FirstOrDefault();
         return start == null ? null : (start.X,start.Z);
     }
@@ -88,7 +88,7 @@ public sealed partial class SimWorld
     {
         if (!FogOfWar) return;
         foreach (var unit in ActiveUnits)
-            if (unit.Present && unit.Team >= 0 && unit.Team != ai.Team && unit.Definition.DpsMilli > 0 && !IsAiWorker(unit) && CanSeeUnit(ai.Team,unit))
+            if (unit.Present && unit.Team >= 0 && Enemies(unit.Team,ai.Team) && unit.Definition.DpsMilli > 0 && !IsAiWorker(unit) && CanSeeUnit(ai.Team,unit))
                 ai.Contacts[unit.Id] = new(unit.Team,Tick,unit.X,unit.Z,AiPower(unit));
         foreach (int id in ai.Contacts.Where(p => Tick-p.Value.Tick > AiContactMemoryTicks || Units[p.Key].Team == ai.Team
             || Units[p.Key].Health <= 0 && InSight(ai.Team,Units[p.Key].X,Units[p.Key].Z)).Select(p => p.Key).ToArray()) ai.Contacts.Remove(id);
@@ -134,7 +134,7 @@ public sealed partial class SimWorld
         var known = AiKnownSites(ai);
         var towers = known.Where(s => s.Complete && SiteDefense(s) != null).Select(s => (Position: SitePosition(s),Range: SiteDefense(s)!.RangeMm+4000)).ToArray();
         var spots = new List<(int X,int Z,long Worth)>();
-        foreach (var start in StartStructures.Where(s => s.Team != ai.Team && !DefeatedTeams.Contains(s.Team)))
+        foreach (var start in StartStructures.Where(s => Enemies(s.Team,ai.Team) && !DefeatedTeams.Contains(s.Team)))
         {
             bool found = known.Any(s => s.Team == start.Team);
             spots.Add((start.X,start.Z,found ? 0 : 1200));

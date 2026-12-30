@@ -17,6 +17,7 @@ public sealed partial class SimWorld
     public bool CanSeeUnit(int team,SimUnit target)
     {
         if (team < 0 || target.Team == team) return true;
+        if (target.InPlainSight && InSight(team,target.X,target.Z)) return true;
         if (target.RingActive) return Detected(team,target,2);
         if (PlaceReveals(team,target)) return true;
         if (IsTracked(team,target)) return true;
@@ -27,7 +28,7 @@ public sealed partial class SimWorld
 
     /// <summary>Whether a present unit of the team with the given detector bit has the target within its sight radius.</summary>
     private bool Detected(int team,SimUnit target,int detectorBit)
-        => ActiveUnits.Any(source => source.Team == team && source.Present && (source.Definition.DetectionMask & detectorBit) != 0
+        => ActiveUnits.Any(source => source.Team == team && source.Present && (source.Detects || (source.Definition.DetectionMask & detectorBit) != 0)
             && SeparationSquared(source,target) <= (long)source.SightRangeMm*source.SightRangeMm);
 
     private void BeginCamouflage(SimUnit unit,AbilityDefinition ability,int sequence)
@@ -37,7 +38,7 @@ public sealed partial class SimWorld
         Apply(new(Tick,sequence,unit.Team,[unit.Id],-1,Kind:OrderKind.Stop));
         unit.Camouflaged = true; unit.AutoEngage = false;
         AbilityEvents.Add(new(Tick,AbilityEventKind.CamouflageOn,unit.Id,-1,ability.Slot));
-        foreach (var enemy in ActiveUnits.Where(u => u.Team != unit.Team && u.Present && u.Target == unit.Id && !CanSeeUnit(u.Team,unit)).ToArray())
+        foreach (var enemy in ActiveUnits.Where(u => Enemies(u.Team,unit.Team) && u.Present && u.Target == unit.Id && !CanSeeUnit(u.Team,unit)).ToArray())
             if (enemy.Order is OrderKind.Attack or OrderKind.ForceAttack && enemy.OrderTarget == unit.Id)
                 Apply(new(Tick,sequence,enemy.Team,[enemy.Id],-1,Kind:OrderKind.Stop));
             else ReleaseCombat(enemy);

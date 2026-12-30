@@ -5,6 +5,9 @@ namespace Reforged.Simulation;
 /// so answers never change, only how many units they look at. Results come in bucket order, not id order.</summary>
 public sealed class UnitGrid
 {
+    /// <summary>While a mission's scene plays nobody is hurt (Rings.exe 0xbbc570, off from CinematicBegin to CinematicEnd unless the script says otherwise).</summary>
+    public bool NoHarm { get; set; }
+
     public const int BucketMm = 4000;
     private readonly GridNavigation _navigation;
     private readonly int _columns,_rows;

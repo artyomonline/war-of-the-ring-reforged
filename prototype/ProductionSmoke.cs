@@ -91,7 +91,7 @@ public partial class Main
                 _focus = UnitPosition(unit); UpdateCamera(); Click(_camera.UnprojectPosition(UnitPosition(unit)+Vector3.Up)); break;
             case 522:
                 _productionChecks["trained_worker_selectable_with_construction"] = _selected.SetEquals([_productionTrained]) && _selectedStructure == null
-                    && _commands.BuildButton.Visible && !_commands.TrainButton(0).Visible;
+                    && _commands.BuildPanel && !_commands.TrainButton(0).Visible;
                 var report = new { build = BuildInfo.Label,checks = _productionChecks,passed = _productionChecks.Count == 17 && _productionChecks.Values.All(v => v),
                     producer = new { producer.Id,producer.Team,producer.RallyCell,producer.ProgressTicks,queue = producer.Queue },
                     trained = world.Units[_productionTrained] is var t ? new { t.Id,t.Node,t.X,t.Z,t.Order } : null,

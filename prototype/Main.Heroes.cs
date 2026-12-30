@@ -30,7 +30,7 @@ public partial class Main
             var source = _world.Units[e.Unit]; var ability = source.Ability(e.Slot);
             int effect = e.Kind switch { AbilityEventKind.Sunder => 145,AbilityEventKind.BlindingLight => 142,
                 AbilityEventKind.NegateAbility => 186,AbilityEventKind.FlameShield => 177,
-                AbilityEventKind.RainOfFire => 182,AbilityEventKind.FireImpact => 388,AbilityEventKind.Trueshot when e.HealthMilli > 0 => 127,
+                AbilityEventKind.RainOfFire => 182,AbilityEventKind.Trueshot when e.HealthMilli > 0 => 127,
                 AbilityEventKind.InvisibleForce => 197,AbilityEventKind.Converted => 196,
                 AbilityEventKind.ShadowBind => 355,AbilityEventKind.ShadowWalkDepart => 364,AbilityEventKind.ShadowWalkArrive => 365,
                 AbilityEventKind.BloodMark => 169,AbilityEventKind.BloodField => e.HealthMilli == 1 ? 184 : 183,AbilityEventKind.TrapDropped => 403,AbilityEventKind.TrapSprung => 163,AbilityEventKind.SatchelBlast => 130,AbilityEventKind.Tracked => 158,_ => -1 };
@@ -40,6 +40,13 @@ public partial class Main
                 ? new Vector3(-e.X/1000f,e.Y/1000f,e.Z/1000f) : e.Kind is AbilityEventKind.Trueshot or AbilityEventKind.Converted or AbilityEventKind.PrisonOfIce or AbilityEventKind.BloodMark or AbilityEventKind.Tracked && e.Target >= 0
                 ? UnitPosition(_world.Units[e.Target]) : UnitPosition(source);
             if (effect >= 0) ElvenBurst(effect,-1,position,e.Tick);
+            // The rest as each spell's own script has it (SpellAndEventAndActions).
+            if (e.Kind == AbilityEventKind.RainOfFire) ElvenBurst(388,-1,position,e.Tick);
+            if (e.Kind == AbilityEventKind.BloodMark) ElvenBurst(170,e.Unit,UnitPosition(source),e.Tick);
+            if (e.Kind == AbilityEventKind.Dazed && ability?.Kind == AbilityKind.Sunder && e.Target >= 0) ElvenBurst(146,-1,UnitPosition(_world.Units[e.Target]),e.Tick);
+            if (e.Kind == AbilityEventKind.Horn) ElvenBurst(68,e.Unit,UnitPosition(source),e.Tick);
+            if (e.Kind == AbilityEventKind.Knockback && ability?.Kind == AbilityKind.Horn && e.Target >= 0) ElvenBurst(72,e.Target,UnitPosition(_world.Units[e.Target]),e.Tick);
+            if (e.Kind is AbilityEventKind.Horn or AbilityEventKind.Might) PlayAbilitySound(ability?.SoundEvents,e.Unit,UnitPosition(source));
             if (e.Kind == AbilityEventKind.InvisibleForce) ElvenBurst(202,-1,position,e.Tick);
             if (e.Kind == AbilityEventKind.ShadowWalkArrive) PlayAbilitySound(ability?.EndSoundEvents,e.Unit,position);
             if (e.Kind is AbilityEventKind.Sunder or AbilityEventKind.BlindingLight or AbilityEventKind.NegateAbility or AbilityEventKind.FlameShield
@@ -67,6 +74,7 @@ public partial class Main
     /// <summary>Original portrait behavior: a click selects the hero, a double click also centers the camera on him.</summary>
     private void ChooseHero(int id,bool center,bool append)
     {
+        if (TargetCard(id) || !append && !center && FocusCard(id)) return;
         if (_world == null || !LivingFriendly(id)) return;
         _selectedStructure = null; ClearConstructionTargeting(); _orders.Cancel();
         UnitSelection.Click(_selected,_world.Units,_world.Units[id],append,false);

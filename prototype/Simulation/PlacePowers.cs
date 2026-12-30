@@ -43,7 +43,7 @@ public sealed partial class SimWorld
     }
 
     public void EnqueuePlacePower(int team,int place,int cell,int x,int z)
-        => Commands.Add(new(Tick,_sequence++,team,[],cell,place,OrderKind.UsePlacePower,TargetX:x,TargetZ:z));
+        => Submit(new(Tick,_sequence,team,[],cell,place,OrderKind.UsePlacePower,TargetX:x,TargetZ:z));
 
     private void UsePlacePower(SimCommand command)
     {
@@ -53,7 +53,7 @@ public sealed partial class SimWorld
         place.ReadyAt = Tick+power.RechargeTicks;
         PlacePowerAreas.Add(new(command.Team,place.Type,x,z,Tick,Tick+power.DurationTicks));
         if (power.Kind == "Willow")
-            foreach (var unit in NearUnits(x,z,power.RadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != command.Team
+            foreach (var unit in NearUnits(x,z,power.RadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,command.Team)
                          && DistanceSquared(x,z,u.X,u.Z) <= (long)power.RadiusMm*power.RadiusMm))
             {
                 unit.WillowUntil = Math.Max(unit.WillowUntil,Tick+power.DurationTicks);

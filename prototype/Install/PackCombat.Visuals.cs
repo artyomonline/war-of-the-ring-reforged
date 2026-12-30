@@ -212,6 +212,18 @@ public sealed partial class PackCombat
         return result;
     }
 
+    /// <summary>Mac build: 1.00.0010 has the bordered Fate icons but links none of them from GlobalSpells (1.01 does).</summary>
+    private static readonly string[] PowerIconNames = ["E_BALROG","G_GIANT_ENT","E_VILE_SURGE","G_BLESSED_WIND","G_BLIND","G_HEROIC_LEGACY",
+        "G_BRAMBLES","E_SUMMON_BOG","E_MURDER_OF_CROWS","E_SUMMON_OBELISK"];
+
+    private string PowerIcon(LqrRecord row,int ident)
+    {
+        if (T("UVAs").Get(I(row,"Portrait")) is { } linked && WindowsStem(S(linked,"Filename")).StartsWith("Global_Spell_",StringComparison.OrdinalIgnoreCase))
+            return WindowsStem(S(linked,"Filename"));
+        return ident >= 0 && ident < PowerIconNames.Length && T("UVAs").Get("UVA_GLOBAL_SPELL_"+PowerIconNames[ident]+"_BORDERED") is { } icon
+            ? WindowsStem(S(icon,"Filename")) : UvaStem(I(row,"Portrait"));
+    }
+
     private JsonObject Power(string faction,int slot,int ident)
     {
         var row = ById(T("GlobalSpells"),ident);
@@ -227,7 +239,7 @@ public sealed partial class PackCombat
         }
         var item = new JsonObject
         {
-            ["Id"] = ident, ["Slot"] = slot, ["Name"] = S(row,"Name"), ["Icon"] = UvaStem(I(row,"Portrait")),
+            ["Id"] = ident, ["Slot"] = slot, ["Name"] = S(row,"Name"), ["Icon"] = PowerIcon(row,ident),
             ["Cursor"] = cursor != null ? WindowsStem(S(cursor,"Filename")) : faction == "evil" ? "cursor_e_move" : "cursor_g_move",
             ["Faction"] = faction, ["FateCost"] = V(row,"CostPower"), ["RadiusMm"] = Round(F(row,"AreaOfEffectRadius")*1000),
             ["DurationTicks"] = Round((timers.Count > 0 ? F(timers[0],"Float_01") : F(row,"Duration"))*20), ["RechargeTicks"] = Times(row,"RechargeTime",20),

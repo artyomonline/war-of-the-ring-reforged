@@ -20,7 +20,7 @@ public partial class Main
 
     private void CreateGameMenu()
     {
-        _audio = new GameAudio(); AddChild(_audio);
+        _audio = new GameAudio(); AddChild(_audio); _audio.Refused += tip => NarrateRefusal(tip);
         _gameMenu = new GameMenu { Visible = false,ControlsText = ControlsReference }; _hud.AddChild(_gameMenu);
         _gameMenu.AudioPreviewed += settings => _audio.Apply(settings);
         _gameMenu.VoicePreviewChosen += () => {
@@ -30,8 +30,11 @@ public partial class Main
             _audio.Speak(unit,4,preview: true);
         };
         _gameMenu.ResumeChosen += CloseGameMenu;
-        _gameMenu.ExitToMainMenuChosen += ReturnToMainMenu;
-        _gameMenu.ExitToWindowsChosen += () => _ = FinishCombatAudio(0);
+        _gameMenu.SaveChosen += () => ShowSaveName(_gameMenu);
+        _gameMenu.LoadChosen += () => { if (_lockstep == null) ShowSaves(_gameMenu); };
+        _gameMenu.RestartChosen += () => { if (_lockstep == null && !NetMatch) _ = ReloadWithAudio(); };
+        _gameMenu.ExitToMainMenuChosen += () => { SaveOnLeaving(); ReturnToMainMenu(); };
+        _gameMenu.ExitToWindowsChosen += () => { SaveOnLeaving(); _lockstep?.Stop(); _lockstep = null; Net?.Leave(); _ = FinishCombatAudio(0); };
         _gameMenu.SettingsApplied += (settings,interfaceScale) => {
             UseSettings(settings); _commands.SetScalePercent(interfaceScale);
             if (!AutomatedRun) settings.Save();
@@ -39,7 +42,7 @@ public partial class Main
         };
         // Build-224: the smokes and captures keep the original's 40 m start view their screen clicks were written for, now
         // the Far level (a player starts at Medium, 28 m).
-        UseSettings(AutomatedRun ? new() { CameraDistance = GameSettings.CameraLevel.Far } : GameSettings.Load());
+        UseSettings(AutomatedRun ? new() { CameraDistance = GameSettings.CameraLevel.Far,LeftClickStyle = !OS.GetCmdlineUserArgs().Contains("--right-click") } : GameSettings.Load());
         if (GameAudio.SessionMuted) GD.Print("Debug session: audio is muted (run.ps1 -Unmuted, or --unmuted, plays it).");
         _audio.HookControls(_hud);
     }
@@ -48,7 +51,7 @@ public partial class Main
     {
         _settings = settings.Copy();
         _commands.SetCursorSizePercent(_settings.CursorSizePercent);
-        _playerColoredBars = settings.PlayerColoredBars; _overheadBars = settings.OverheadBars;
+        _playerColoredBars = settings.PlayerColoredBars; _overheadBars = settings.OverheadBars; _barsOf = settings.BarsOf; GetTree().SetGroup(CommandPanel.KeyLabels,"visible",settings.ButtonKeys);
         UseBloodSetting(settings.Blood);
         _audio.Apply(settings);
     }
@@ -58,15 +61,16 @@ public partial class Main
         if (_world == null || _loadFailed || _loading || _gameMenu.Visible || _outcome.Visible) return;
         if (_orders.Pending != null || _constructionTargeting) CancelTargeting();
         _dragging = _panning = false; _hud.SelectionBox = null;
-        _pausedBeforeMenu = _paused; SetPaused(true);
+        _pausedBeforeMenu = _paused; if (_lockstep == null) SetPaused(true);
         _gameMenu.Open(_commands.Art,_settings,_commands.ScalePercent,true);
+        _gameMenu.SetCanSave(CanSave); _gameMenu.SetRestart(_mission != null,_lockstep == null && !NetMatch);
         _audio.Effect(245);
     }
 
     private void CloseGameMenu()
     {
         if (!_gameMenu.Visible) return;
-        _gameMenu.Close(); SetPaused(_pausedBeforeMenu);
+        _gameMenu.Close(); if (_lockstep == null) SetPaused(_pausedBeforeMenu);
         _audio.Effect(244);
     }
 }

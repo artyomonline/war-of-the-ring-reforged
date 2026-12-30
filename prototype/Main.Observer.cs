@@ -37,7 +37,7 @@ public partial class Main
     private void StepSpeed(int direction)
     {
         int index = Array.IndexOf(Speeds,_speed)+direction;
-        SetSpeed(Speeds[Math.Clamp(index,0,Speeds.Length-1)]);
+        int speed = Speeds[Math.Clamp(index,0,Speeds.Length-1)]; if (!NetSpeed(speed)) SetSpeed(speed);
     }
 
     private void CreateObserverPanel()

@@ -12,11 +12,11 @@ static class CloseCombatChecks
         world.Step();
         foreach (var a in world.Units.Where(u=>u.Health>0)) foreach (var b in world.Units.Where(u=>u.Id>a.Id && u.Health>0))
         {
-            if (SimWorld.BodiesOverlap(a,b)) throw new Exception("compressed friendly cores overlapped");
+            if (world.BodiesOverlap(a,b)) throw new Exception("compressed friendly cores overlapped");
             foreach (double f in new[] {.25,.5,.75})
             {
                 var p=MovementPlayback.Sample(a.Movement,f); var q=MovementPlayback.Sample(b.Movement,f);
-                if ((p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)<Math.Pow(SimWorld.BodySeparation(a,b),2)-4)
+                if ((p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)<Math.Pow(world.BodySeparation(a,b),2)-4)
                     throw new Exception("compressed cores crossed during rendering");
             }
         }
@@ -44,7 +44,7 @@ static class CloseCombatChecks
         var replay=Squeeze(); for(int i=0;i<240;i++) SafeStep(replay);
         check(replay.StateDigest()==squeeze.StateDigest(),"compressed passage replays identically");
         var enemyBody=new SimUnit(100,1,0,0) {Definition=Body};
-        check(SimWorld.BodySeparation(squeeze.Units[0],enemyBody)==1854,"enemy contact retains full collision envelopes");
+        check(squeeze.BodySeparation(squeeze.Units[0],enemyBody)==1854,"enemy contact retains full collision envelopes");
 
         SimWorld BesideEnemy(OrderKind order)
         {

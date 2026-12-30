@@ -130,7 +130,59 @@ public partial class Main
                 }
             }
         }
-        return hit;
+        return hit ?? StructureAreaAt(origin,direction,visibleDistance);
+    }
+
+    private readonly Dictionary<string,(Transform3D From,Vector3 Half)[]> _selectionBoxes = [];
+
+    /// <summary>The boxes the original's building models carry for the pointer (BBOX_LAYER_SELECTION): the same whatever stands there, bare foundation or
+    /// ruin of a wall, so a building answers over its whole ground.</summary>
+    private (Transform3D From,Vector3 Half)[] SelectionBoxes(string type)
+    {
+        if (_selectionBoxes.TryGetValue(type,out var known)) return known; _selectionBoxes[type] = [];
+        if (_installModels is not { } install || install.Db["Buildings"].Get(type) is not { } record || install.Db["Models"].Get(record.Int("Model"))?.Text("Filename") is not { Length: > 0 } file) return [];
+        string path = "Models/"+file.Replace('\\','/'); if (!install.Archives.Contains(path)) return []; int layer = install.Db["BBoxes"].Get("BBOX_LAYER_SELECTION")?.Id ?? 1;
+        return _selectionBoxes[type] = [.. Reforged.Formats.LmdModel.Parse(install.Archives.Read(path)).BoundingBoxes.Where(b => b.Layer == layer && b.Joint < 0).Select(b =>
+        {
+            var v = b.Vectors; var turn = SourceAxes(v[9],v[10],v[11]); var basis = new Basis(new Quaternion(turn.X,turn.Y,turn.Z,v[8]).Normalized());
+            return (new Transform3D(basis,SourceAxes(v[4],v[5],v[6])).AffineInverse(),new Vector3(v[0],v[2],v[1]));
+        })];
+    }
+
+    /// <summary>The building whose area the pointer is over where it meets none of its pieces: a box of its model, or the ground of one still going up. It never stands
+    /// before a unit, so its distance is the ground's.</summary>
+    private (int Id,float Distance)? StructureAreaAt(Vector3 origin,Vector3 direction,float ground)
+    {
+        int found = -1; float nearest = ground;
+        foreach (var entry in _structureViews.Values.OrderBy(s => s.Id))
+        {
+            if (!StructureVisible(entry) || UnderBuilding(entry) || !entry.Type.StartsWith("BUILDING_") || entry.Meshes.FirstOrDefault(m => m.Mesh.IsVisibleInTree()).Mesh is not { } piece) continue;
+            var body = AncestorSkeleton(piece,entry.Root) ?? entry.Root; var inverse = body.GlobalTransform.AffineInverse(); Vector3 from = inverse*origin,toward = inverse.Basis*direction;
+            foreach (var (box,half) in SelectionBoxes(entry.Type))
+                if (RayBox(box*from,box.Basis*toward,half) is float at && at < nearest) { nearest = at; found = entry.Id; }
+        }
+        if (found < 0 && float.IsFinite(ground))
+        {
+            var at = origin+direction*ground; var p = new Vector2(-at.X*1000,at.Z*1000);
+            foreach (var site in _world!.ConstructionSites.Values.Where(s => s.Team >= 0 && !s.Complete && s.Health > 0 && s.Building != null && _world.MissionAngles.GetValueOrDefault(s.Id) == 0))
+                if (_structureViews.TryGetValue(site.Obstacle,out var entry) && StructureVisible(entry) && _world.Placements.TryGetValue(site.Building!,out var placement)
+                    && Geometry2D.IsPointInPolygon(p,[.. placement.Polygon.Select(q => new Vector2(site.X+q.X,site.Z+q.Z))])) { found = entry.Id; break; }
+        }
+        return found < 0 ? null : (found,float.IsFinite(ground) ? ground : nearest);
+    }
+
+    private static Node3D? AncestorSkeleton(Node? node,Node top) { for (; node != null && node != top; node = node.GetParent()) if (node is Skeleton3D bones) return bones; return null; }
+
+    /// <summary>How far along the ray a box about the origin begins (0 from inside), or null when it is missed.</summary>
+    private static float? RayBox(Vector3 from,Vector3 toward,Vector3 half)
+    {
+        float near = 0,far = float.PositiveInfinity;
+        for (int k = 0; k < 3; k++)
+        {
+            if (Math.Abs(toward[k]) < 1e-9f) { if (Math.Abs(from[k]) > half[k]) return null; continue; }
+            float a = (-half[k]-from[k])/toward[k],b = (half[k]-from[k])/toward[k]; near = Math.Max(near,Math.Min(a,b)); far = Math.Min(far,Math.Max(a,b));
+        }
+        return near <= far ? near : null;
     }
 
     private int? StructureInBox(Rect2 rect,bool own = false)
@@ -157,6 +209,8 @@ public partial class Main
                 }
             }
         }
+        // A frame drawn on the bare ground of a building still takes it.
+        if (StructureAt(rect.GetCenter()) is { } under && _structureViews[under.Id] is var middle && (!own || middle.Team == PlayerTeam && PlayerTeam >= 0)) return under.Id;
         return null;
     }
 
@@ -199,6 +253,7 @@ public partial class Main
     {
         _selected.Clear(); _orders.Cancel(); ClearConstructionTargeting();
         _selectedStructure = toggle && _selectedStructure == id ? null : id;
+        if (_selectedStructure == id && _structureViews.TryGetValue(id,out var chosen) && chosen.Team == PlayerTeam && !_observing && _constructionViews.Values.FirstOrDefault(v => v.Obstacle == id) is { Stage: >= 3 } house && SourceDb?["Buildings"].Get(house.Building) is { } known && known.Int("SndSelectedDay") is >= 0 and var heard) _audio.Effect(heard);
     }
 
     private StructureDetails? SelectedStructureDetails()
@@ -211,7 +266,7 @@ public partial class Main
         // An upgrade changes the building's type under the same view.
         var definition = _structureDefinitions[site?.Building ?? entry.Type];
         int max = site != null ? world.SiteMaxHealth(site) : definition.GetProperty("max_health").GetInt32();
-        int progress = site == null || site.Complete ? 100 : (int)(site.ProgressMicroTicks*100/(world.SiteRules(site).DurationTicks*1_000_000L));
+        int progress = site == null || site.Complete ? 100 : (int)Math.Min(99,site.Health*100L/Math.Max(1,max));
         string resource = entry.Resource < 0 ? "" : GameText.T(world.Resources[entry.Resource].Kind == ResourceKind.Food ? "stat.food_remaining" : "stat.ore_remaining",
             (world.Resources[entry.Resource].RemainingMilli+999)/1000);
         var place = PlaceAt(id);
@@ -220,7 +275,8 @@ public partial class Main
             .Concat(world.ExtraDefenses.GetValueOrDefault(building) ?? []).Select((defense,weapon) => DefenseHudStats.From(
                 _defenseLabels.TryGetValue(building,out var labels) && weapon < labels.Length ? labels[weapon] : GameText.T("stat.attack"),defense)).ToArray() : [];
         string attack = string.Join(" / ",weapons.Select(w => w.Attack));
-        return new(id,entry.Team,place?.Name ?? GameText.Name(building,definition.GetProperty("display_name").GetString()!),definition.GetProperty("portrait").GetString()!,site != null ? ShownHealth(site) : max,max,
+        int left = max; if (site != null) left = ShownHealth(site); else if (_mission?.Things.FirstOrDefault(t => t.Id == id) is { } thing) { left = (int)Math.Clamp((thing.HealthMilli+999)/1000,0,thing.MaxHealth); max = thing.MaxHealth; }
+        return new(id,entry.Team,place?.Name ?? GameText.Name(building,definition.GetProperty("display_name").GetString()!),definition.GetProperty("portrait").GetString()!,left,max,
             definition.GetProperty("armor").GetDouble().ToString("0.##",System.Globalization.CultureInfo.InvariantCulture),progress,place == null ? resource : PlaceSummary(place),entry.Resource,
             !definition.TryGetProperty("has_health",out var hasHealth) || hasHealth.GetBoolean(),site?.Id ?? -1,
             place == null ? "" : GameText.T("place.of_power")+" · "+(place.Owner == PlayerTeam && !_observing ? GameText.T("place.yours_until")
@@ -243,7 +299,7 @@ public partial class Main
             int owner = PlaceAt(entry.Id)?.Owner ?? entry.Team;
             var color = (_observing || _sandboxMap) && owner >= 0 ? TeamColor(owner).Lightened(.25f)
                 : new Color(owner < 0 ? "ded2a5" : owner == PlayerTeam ? "e9c22d" : "e65045");
-            if (hovered && !selected) color = new Color(TeamColor(owner),.5f);
+            if (hovered && !selected) color = new Color(_mission != null ? color : TeamColor(owner),.5f);
             if (blip) color = CommandRingColor(entry.CommandBlip,TeamColor(owner),color,selected || hovered);
             entry.Ring.Visible = StructureVisible(entry) && (blip ? color.A > .001f : selected || hovered);
             if (entry.RingColor != color)

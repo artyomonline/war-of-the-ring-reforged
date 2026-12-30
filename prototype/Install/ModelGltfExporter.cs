@@ -375,7 +375,7 @@ internal sealed class Exporter(ModelResolver resolver)
     // ---- Cloth --------------------------------------------------------------------------------------------------
 
     /// <summary>lms2gltf.Exporter.cloth: the initial particle grid with each stage's atlas rectangle; physics in extras.</summary>
-    public int Cloth(Dictionary<string,object?> entry,int parent)
+    public int Cloth(Dictionary<string,object?> entry,int parent,double[][]? hooks = null)
     {
         var asset = Dict(entry["asset"]);
         var configuration = Dict(asset["configuration"]);
@@ -398,7 +398,7 @@ internal sealed class Exporter(ModelResolver resolver)
         copy["doubleSided"] = true; copy["name"] = name;
         if (maskFile != null) copy["emissiveTexture"] = new Dictionary<string,object?>(Dict(copy["emissiveTexture"])) { ["texCoord"] = 1 };
         Materials.Add(copy);
-        var attributes = new Dictionary<string,object?> { ["POSITION"] = Floats([.. positions.Select(Axes)],"VEC3",34962,minmax: true) };
+        var attributes = new Dictionary<string,object?> { ["POSITION"] = Floats(hooks == null ? [.. positions.Select(Axes)] : Hung(asset,configuration,[.. positions.Select(Axes)],hooks),"VEC3",34962,minmax: true) };
         var stagePair = new[] { diffuse,mask };
         for (int stage = 0; stage < 2; stage++)
         {
@@ -423,6 +423,24 @@ internal sealed class Exporter(ModelResolver resolver)
             ["name"] = name, ["mesh"] = Meshes.Count-1,
             ["extras"] = new Dictionary<string,object?> { ["wotrCloth"] = asset, ["preview"] = "initial particle grid; no wind simulation" },
         },parent);
+    }
+
+    /// <summary>The grid laid out from what it hangs by: every pin on its own joint of the model (hooks, in the frame of the node), the rest streaming
+    /// off an upright edge or hanging from a level one.</summary>
+    private static List<double[]> Hung(Dictionary<string,object?> asset,Dictionary<string,object?> configuration,List<double[]> grid,double[][] hooks)
+    {
+        // Pins name points by the ids these carry: most files number them the other way across than they store them.
+        var at = new Dictionary<int,int>(); var particles = List(asset["particles"]); for (int i = 0; i < particles.Count; i++) at[(int)Dict(particles[i])["id"]!] = i;
+        var pins = List(configuration["pins"]).Select(p => ((System.Collections.IEnumerable)p!).Cast<object>().Select(v => System.Convert.ToInt32(v)).ToArray()).Where(p => p[1] < hooks.Length && at.ContainsKey(p[0])).OrderBy(p => p[1]).Select(p => (Point: at[p[0]],Hook: hooks[p[1]])).ToList();
+        if (pins.Count == 0) return grid;
+        static double[] Sub(double[] a,double[] b) => [a[0]-b[0],a[1]-b[1],a[2]-b[2]]; static double Dot(double[] a,double[] b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+        static double[] Unit(double[] a) { double l = Math.Sqrt(Dot(a,a)); return l < 1e-6 ? [0,0,0] : [a[0]/l,a[1]/l,a[2]/l]; } static double[] Across(double[] a,double[] b) => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+        static double[] Square(double[] a,double[] to) { double d = Dot(a,to); return Unit([a[0]-d*to[0],a[1]-d*to[1],a[2]-d*to[2]]); }
+        var (first,last) = (pins[0],pins[^1]); var middle = new double[] { grid.Average(p => p[0]),grid.Average(p => p[1]),grid.Average(p => p[2]) };
+        var edge = Unit(Sub(grid[last.Point],grid[first.Point])); var line = Unit(Sub(last.Hook,first.Hook)); if (Dot(edge,edge) < .5 || Dot(line,line) < .5) { edge = [0,0,1]; line = [0,0,1]; }
+        var body = Square(Sub(middle,grid[first.Point]),edge); var hang = Square(Math.Abs(line[1]) > .7 ? [.86,0,.5] : [0,-1,0],line); var face = Across(edge,body); var front = Across(line,hang);
+        var hung = grid.Select(p => { var o = Sub(p,grid[first.Point]); double u = Dot(o,edge),v = Dot(o,body),w = Dot(o,face); return new[] { first.Hook[0]+u*line[0]+v*hang[0]+w*front[0],first.Hook[1]+u*line[1]+v*hang[1]+w*front[1],first.Hook[2]+u*line[2]+v*hang[2]+w*front[2] }; }).ToList();
+        foreach (var (point,hook) in pins) hung[point] = hook; return hung;
     }
 
     // ---- The model walk -----------------------------------------------------------------------------------------
@@ -488,7 +506,12 @@ internal sealed class Exporter(ModelResolver resolver)
             if (team && teamMask >= 0 && keyed.ContainsKey((int)teamMask)) mask = slotFiles[(int)teamMask];
             try
             {
-                var m = LmsMesh.Parse(resolver.Read(meshFile));
+                LmsMesh m; try { m = LmsMesh.Parse(resolver.Read(meshFile),readFooter: true); } catch (InvalidDataException) { m = LmsMesh.Parse(resolver.Read(meshFile)); }
+                if (!m.Skinned && m.Groups.Any(g => g.Frames.Length > 0 || g.Base.Positions != null))
+                {
+                    if (!appearance.ContainsKey("frameFiles")) appearance["frameFiles"] = parts.Select(_ => (object?)null).ToList();
+                    List(appearance["frameFiles"])[slot] = meshFile;
+                }
                 if (weights != null && ctx != null && m.Skinned) Mesh(m,texture,weights,ctx.Value.Skin,ctx.Value.Skeleton.Joints.Length,mask: mask);
                 else
                 {
@@ -502,6 +525,9 @@ internal sealed class Exporter(ModelResolver resolver)
                     Mesh(m,texture,parent: anchor,mask: mask);
                 }
                 List(appearance["parts"])[slot] = Nodes.Count-1;
+                // What stands on the map keeps no states: its lava, water and cranes play the group of their first one.
+                if (appearance.GetValueOrDefault("frameFiles") is List<object?> framed && framed[slot] is string moving && DefaultChoice(appearance) is { } first && List(first["meshes"]) is var picked && slot < picked.Count && System.Convert.ToInt64(picked[slot]) is >= 0 and var group && group < m.Groups.Length && m.Groups[group].Frames.Length > 0)
+                    Nodes[^1]["extras"] = new Dictionary<string,object?> { ["wotrFrames"] = moving, ["wotrGroup"] = group };
             }
             catch (InvalidDataException error) { Log.Add($"{name}: part {Path.GetFileName(meshFile)} skipped ({error.Message})"); }
         }
@@ -528,6 +554,13 @@ internal sealed class Exporter(ModelResolver resolver)
             int joint = System.Convert.ToInt32(a["joint"]);
             bool on = joint >= 0 && ctx != null && joint < ctx.Value.Joints.Count;
             int anchor = on ? BoneFrame(ctx!.Value,joint) : parent;
+            // Each pin hangs by a joint of its own (.lmd: attachment kind 3, a group of joints); these stand still in every building's clips.
+            if (ctx != null && a.GetValueOrDefault("pin_joints") is List<object?> { Count: > 0 } group && (int)group[0]! < ctx.Value.Joints.Count)
+            {
+                var joints = ctx.Value.Skeleton.Joints; var home = joints[(int)group[0]!].BindPosition; anchor = ctx.Value.Joints[(int)group[0]!];
+                double[][] hooks = [.. group.Select(j => (int)j!).TakeWhile(j => j < joints.Length).Select(j => { var p = joints[j].BindPosition; return Axes([p[0]-home[0],p[1]-home[1],p[2]-home[2]]); })];
+                int hanger = Node(new() { ["name"] = entry.GetValueOrDefault("name") as string is { Length: > 0 } called ? called : "cloth" },anchor); Dict(List(appearance["cloths"])[i])["node"] = Cloth(entry,hanger,hooks); continue;
+            }
             int node = Node(OffsetNode(entry.GetValueOrDefault("name") as string is { Length: > 0 } clothName ? clothName : "cloth",List(a["offset"]),[1,1,1]),anchor);
             Dict(List(appearance["cloths"])[i])["node"] = Cloth(entry,node);
         }

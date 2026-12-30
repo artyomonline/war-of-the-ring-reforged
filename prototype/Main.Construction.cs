@@ -9,26 +9,25 @@ public partial class Main
     private bool _constructionTargeting;
     private string? _constructionBuilding;
     /// <summary>Worker build page open, for the selection it was opened with.</summary>
-    private bool _buildMenu;
-    /// <summary>The open build page is Advanced: the buildings a Citadel upgrade opens (build-58).</summary>
-    private bool _advancedBuildPage;
-    private string _buildMenuSelection = "";
     private readonly Dictionary<string,string> _constructionFiles = [];
     private (string Building,string Portrait)[] _constructionChoices = [];
     private readonly Dictionary<int,BuildingVisual> _constructionViews = [];
     private Node3D? _constructionPreview;
-    private StandardMaterial3D? _previewMaterial,_ghostMaterial;
+    private StandardMaterial3D? _ghostMaterial;
     private readonly Dictionary<(string Building,int X,int Z),Node3D> _foundationGhosts = [];
     private bool _previewValid;
-    private sealed class BuildingVisual(Node3D root,Node3D model,UnitAppearance appearance,AnimationPlayer? player,string[] clips,HealthBar bar,string building,ConstructionSite site)
+    private sealed class BuildingVisual(Node3D root,Node3D model,UnitAppearance appearance,AnimationPlayer? player,BuildingLook[] clips,HealthBar bar,string building,ConstructionSite site)
     {
         public string Building = building;
         public Node3D Model = model;
         public Node3D Root = root;
         public UnitAppearance Appearance = appearance;
         public AnimationPlayer? Player = player;
-        public string[] Clips = clips;
+        public BuildingLook[] Clips = clips;
         public HealthBar Bar = bar;
+        /// <summary>Mac fork: progress of the work inside, under the health bar, and the working state last shown.</summary>
+        public HealthBar? Work; public int WorkState;
+        public MeshInstance3D? Bib; public string BibOf = ""; public float BibShown,BibFade; public bool BibSet;
         public Vector3[] BarVertices = [];
         public Vector3 BarPosition;
         public Transform3D BarCameraTransform;
@@ -102,7 +101,7 @@ public partial class Main
             rules.GetProperty("max_health").GetInt32(),rules.GetProperty("food_refund_ppm").GetInt32(),rules.GetProperty("ore_refund_ppm").GetInt32(),
             rules.GetProperty("extra_worker_ppm").GetInt32(),rules.GetProperty("initial_health_ppm").GetInt32(),
             rules.GetProperty("prerequisites").EnumerateArray().Select(p => p.GetString()!).ToArray(),
-            Armor(rules.GetProperty("name").GetString()!));
+            Armor(rules.GetProperty("name").GetString()!),rules.TryGetProperty("food_refund_built_ppm",out var foodBack) ? foodBack.GetInt32() : 100_000,rules.TryGetProperty("ore_refund_built_ppm",out var oreBack) ? oreBack.GetInt32() : 100_000,rules.TryGetProperty("repair_rate",out var mending) ? mending.GetInt32() : 6);
         // Build-133: each side seated gets its own Mill and Foundry (the Slaughterhouse and Smelter); the first loaded stays the default.
         if (construction.TryGetProperty("faction_definitions",out var sides))
             foreach (var side in sides.EnumerateObject().Where(s => world.Seated(s.Name)))
@@ -208,6 +207,15 @@ public partial class Main
     {
         Vector3 origin = _camera.ProjectRayOrigin(mouse),direction = _camera.ProjectRayNormal(mouse);
         var hit = _picker.Pick(new(-origin.X,origin.Y,origin.Z),new(-direction.X,direction.Y,direction.Z));
+        // The whole well or heap takes the pointer, its upper part too, which on the screen lies over the ground behind it.
+        float unit = GetViewport().GetVisibleRect().Size.Y;
+        foreach (var source in _world!.Resources.Values)
+        {
+            var foot = PositionOf(source.X,source.Z); if (_camera.IsPositionBehind(foot) || foot.DistanceSquaredTo(_camera.GlobalPosition) > 200*200) continue;
+            var a = _camera.UnprojectPosition(foot); if (Math.Abs(a.X-mouse.X)+Math.Abs(a.Y-mouse.Y) > unit*.4f) continue;
+            var b = _camera.UnprojectPosition(foot+new Vector3(0,source.Kind == ResourceKind.Food ? 3 : 1.5f,0)); float wide = a.DistanceTo(_camera.UnprojectPosition(foot+_camera.GlobalBasis.X*1.6f));
+            if (Geometry2D.GetClosestPointToSegment(mouse,a,b).DistanceTo(mouse) < wide) return source;
+        }
         if (hit == null) return null;
         int x = (int)Math.Round(hit.Position.X*1000),z = (int)Math.Round(hit.Position.Z*1000);
         return _world!.Resources.Values.Where(r => SimWorld.DistanceSquared(x,z,r.X,r.Z) <= 4000L*4000)
@@ -222,38 +230,15 @@ public partial class Main
         return hit == null ? -1 : _world!.Navigation.Cell((int)Math.Round(hit.Position.X*1000),(int)Math.Round(hit.Position.Z*1000));
     }
 
-    /// <summary>The buildings of the open build page, in palette order: Build holds Tier 1, Advanced every building that
-    /// asks for an upgraded Citadel.</summary>
+    /// <summary>The buildings the chosen workers may raise, each in its own place of the panel.</summary>
     private (string Building,string Portrait)[] PageChoices()
     {
-        var palette = SelectedPalette();
-        return _constructionChoices.Where(c => AdvancedBuilding(c.Building) == _advancedBuildPage && palette.Contains(c.Building)).ToArray();
+        var palette = SelectedPalette(); return _constructionChoices.Where(c => palette.Contains(c.Building)).ToArray();
     }
 
-    /// <summary>Build-186: the buildings a build page holds for the selected workers, in palette order (the Build buttons' tooltips).</summary>
-    private IEnumerable<string> BuildPage(bool advanced)
-    {
-        var palette = SelectedPalette();
-        return _constructionChoices.Where(c => AdvancedBuilding(c.Building) == advanced && palette.Contains(c.Building)).Select(c => c.Building);
-    }
-
-    private bool AdvancedBuilding(string building) => _world!.BuildingRules.TryGetValue(building,out var rules) && rules.Prerequisites.Any(_world.Upgrades.ContainsValue);
-
-    private void OpenBuildMenu(bool open) => OpenBuildMenu(open,advanced: false);
-
-    private void OpenBuildMenu(bool open,bool advanced)
-    {
-        ClearConstructionTargeting(); _orders.Cancel();
-        _buildMenu = open && _skirmish && SelectedBuilders().Any(); _advancedBuildPage = advanced;
-        _buildMenuSelection = string.Join(',',_selected.Order());
-    }
-
-    /// <summary>Close the build page when the selection it was opened for changes.</summary>
-    private void SyncBuildMenu()
-    {
-        if (_buildMenu && (!SelectedBuilders().Any() || _buildMenuSelection != string.Join(',',_selected.Order()))) { _buildMenu = false; ClearConstructionTargeting(); }
-        _commands.BuildMenuOpen = _buildMenu;
-    }
+    /// <summary>Whether the chosen are workers alone, whose buildings then take the middle of the console.</summary>
+    private void SyncBuildPanel(CommandPanel panel)
+        => panel.BuildPanel = _skirmish && _selected.Count > 0 && _selected.All(id => LivingFriendly(id) && _world!.IsBuilder(_world.Units[id])) && PageChoices().Length > 2;
 
     /// <summary>A building to place from the build page, or null to cancel the selected foundation.</summary>
     private void ChooseConstruction(string? building)
@@ -269,20 +254,43 @@ public partial class Main
         _constructionTargeting = true; _constructionBuilding = building;
         var rules = _world!.BuildingRules.GetValueOrDefault(building) ?? _world.ResourceRules(PlayerTeam,ResourceBuildingKind(building)!.Value)!;
         _status = "Build "+rules.DisplayName+(ResourceBuildingKind(building) != null ? ": choose a resource site" : ": choose open ground near your buildings");
-        _previewMaterial = GhostMaterial(new Color(.3f,1,.3f,.45f));
-        _constructionPreview = BuildingGhost(building,_previewMaterial);
+        _constructionPreview = BuildingGhost(building,null);
     }
+
+    /// <summary>Where a building's model stands on uneven ground: at its middle the high side would swallow it, so it rises to the highest ground
+    /// under it, as far as its own underground base still reaches the lowest.</summary>
+    private Vector3 BuildingSeat(string building,int x,int z)
+    {
+        var at = PositionOf(x,z); if (!_world!.Placements.TryGetValue(building,out var placement)) return at;
+        var heights = new List<float>(); foreach (var p in placement.Polygon) foreach (float part in new[] { .5f,.9f }) heights.Add(_world.Navigation.GroundHeight(x+(int)(p.X*part),z+(int)(p.Z*part))/1000f);
+        float rise = heights.Max()-at.Y; if (rise <= .05f) return at;
+        if (!_modelBases.TryGetValue(building,out float depth))
+        {
+            // How far the model goes below its own zero.
+            var probe = LoadGlb(_constructionFiles[building]); float lowest = 0;
+            foreach (var mesh in Descendants(probe).OfType<MeshInstance3D>().Where(m => m.Mesh != null))
+            { var turn = mesh.Transform; for (var up = mesh.GetParent(); up is Node3D node; up = up.GetParent()) turn = node.Transform*turn; lowest = Math.Min(lowest,(turn*mesh.Mesh!.GetAabb()).Position.Y); }
+            probe.Free(); _modelBases[building] = depth = Math.Clamp(-lowest,0,3);
+        }
+        return at with { Y = at.Y+Math.Clamp(Math.Max(heights.Min()+depth-at.Y,rise*.5f),0,rise) };
+    }
+    private readonly Dictionary<string,float> _modelBases = [];
+    private bool _placementAim;
 
     private static StandardMaterial3D GhostMaterial(Color color) => new() { Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
         ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,AlbedoColor = color };
 
-    /// <summary>The finished building drawn in one translucent colour.</summary>
-    private Node3D BuildingGhost(string building,StandardMaterial3D material)
+    /// <summary>The finished building, translucent: in one colour, or in its own (as the original shows it under the pointer).</summary>
+    private Node3D BuildingGhost(string building,StandardMaterial3D? material)
     {
         var ghost = TurnModel(LoadGlb(_constructionFiles[building],TeamColor(Math.Max(0,PlayerTeam))),building); AddChild(ghost);
         var data = ReadAppearance(_constructionFiles[building]);
-        new UnitAppearance(ghost,data).Apply(BuildingStateClips(data)[3],0);
-        foreach (var mesh in Descendants(ghost).OfType<MeshInstance3D>()) mesh.MaterialOverride = material;
+        var whole = BuildingStateClips(data)[3]; new UnitAppearance(ghost,data).Apply(whole.Clip,0,whole.State);
+        foreach (var mesh in Descendants(ghost).OfType<MeshInstance3D>())
+        {
+            mesh.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off; if (material != null) { mesh.MaterialOverride = material; continue; }
+            for (int surface = 0; surface < (mesh.Mesh?.GetSurfaceCount() ?? 0); surface++) mesh.SetSurfaceOverrideMaterial(surface,Ghost(mesh.GetActiveMaterial(surface),.6f));
+        }
         return ghost;
     }
 
@@ -308,27 +316,29 @@ public partial class Main
         _ghostMaterial ??= GhostMaterial(new Color(.6f,.85f,1,.35f));
         foreach (var key in wanted.Where(k => !_foundationGhosts.ContainsKey(k)))
         {
-            var ghost = BuildingGhost(key.Building,_ghostMaterial); ghost.Position = PositionOf(key.X,key.Z);
+            var ghost = BuildingGhost(key.Building,_ghostMaterial); ghost.Position = BuildingSeat(key.Building,key.X,key.Z);
             _foundationGhosts.Add(key,ghost);
         }
     }
 
     /// <summary>Source construction thirds (states 19/17/18) followed by the healthy state 0 of a restored building model.
     /// A building only ever reached by upgrade may lack a construction state (Citadel 2 has no 18); it shows the healthy one.</summary>
-    private static string[] BuildingStateClips(JsonElement data)
+    /// <summary>A look of a building: the clip and the state it is wanted for. Models with one still clip for everything (the Ancient Catapult) tell their looks apart by the state alone.</summary>
+    private readonly record struct BuildingLook(string Clip,string? State);
+    /// <summary>Construction in thirds, then healthy, damaged and badly damaged, then the ruins of a building and of a foundation.</summary>
+    private static BuildingLook[] BuildingStateClips(JsonElement data)
     {
         var states = data.GetProperty("models")[0].GetProperty("states").EnumerateArray().ToArray();
-        string Clip(int id) => states.FirstOrDefault(s => s.GetProperty("id").GetInt32() == id) is { ValueKind: JsonValueKind.Object } state
-            ? state.GetProperty("choices")[0].GetProperty("clip").GetString() ?? "" : "";
-        string healthy = Clip(0);
-        return [.. new[] {19,17,18,0,1,2}.Select(id => Clip(id) is { Length: > 0 } clip ? clip : healthy),Clip(10),Clip(26)];
+        BuildingLook Look(int id) => states.FirstOrDefault(s => s.GetProperty("id").GetInt32() == id) is { ValueKind: JsonValueKind.Object } state
+            ? new(state.GetProperty("choices")[0].GetProperty("clip").GetString() ?? "",state.GetProperty("name").GetString()) : new("",null);
+        var healthy = Look(0);
+        return [.. new[] {19,17,18,0,1,2}.Select(id => Look(id) is { Clip.Length: > 0 } look ? look : healthy),Look(10),Look(26)];
     }
 
     private void ClearConstructionTargeting()
     {
         _constructionTargeting = false; _constructionBuilding = null; _previewValid = false;
         if (_constructionPreview != null) { _constructionPreview.QueueFree(); _constructionPreview = null; }
-        _previewMaterial = null;
     }
 
     private void TargetConstruction(Vector2 mouse,bool queued)
@@ -339,7 +349,7 @@ public partial class Main
             if (!_world!.CanPlaceBuilding(PlayerTeam,building,cell,out string blocked,ignoreUnits: true)) { Notify(blocked); return; }
             _world.Enqueue(PlayerTeam,SelectedBuilders().Where(id => _world.MayPlace(_world.Units[id],building)),OrderKind.PlaceBuilding,cell,_world.PlaceableBuildings.IndexOf(building),queued);
             _status = "Build "+_world.BuildingRules[building].DisplayName+(_paused ? " queued (paused)" : " order issued");
-            ClearConstructionTargeting(); _buildMenu = false; return;
+            ClearConstructionTargeting(); return;
         }
         var source = ResourceAt(mouse);
         if (source == null || _constructionBuilding is not { } resourceBuilding) { Notify("Choose a resource site"); return; }
@@ -348,12 +358,12 @@ public partial class Main
         if (!_world!.CanStartConstruction(PlayerTeam,source.Id,out string reason) && reason != SimWorld.UnitBlocksFoundation) { Notify(reason); return; }
         _world.Enqueue(PlayerTeam,SelectedWorkers(),OrderKind.Build,target: source.Id,queued: queued);
         _status = "Build "+_world.ResourceRules(PlayerTeam,kind)!.DisplayName+(_paused ? " queued (paused)" : " order issued");
-        ClearConstructionTargeting(); _buildMenu = false;
+        ClearConstructionTargeting();
     }
 
     private void UpdateConstructionPreview()
     {
-        if (_constructionPreview == null || _constructionBuilding is not { } building) return;
+        if (_constructionPreview == null || _constructionBuilding is not { } building) { PresentPlacementZone(false); return; }
         bool overUi = _commands.GetGlobalRect().HasPoint(_pointerPosition)
             || _toolsPanel.IsVisibleInTree() && _toolsPanel.GetGlobalRect().HasPoint(_pointerPosition);
         _constructionPreview.Visible = !overUi;
@@ -361,7 +371,7 @@ public partial class Main
         {
             int cell = PlacementCellAt(_pointerPosition);
             _previewValid = _world!.CanPlaceBuilding(PlayerTeam,building,cell,out _,ignoreUnits: true);
-            if (cell >= 0) { var (x,z) = _world.Navigation.Center(cell); _constructionPreview.Position = PositionOf(x,z); }
+            if (cell >= 0) { var (x,z) = _world.Navigation.Center(cell); _constructionPreview.Position = BuildingSeat(building,x,z); }
             else _constructionPreview.Visible = false;
         }
         else
@@ -378,13 +388,15 @@ public partial class Main
                 else _constructionPreview.Visible = false;
             }
         }
-        _previewMaterial!.AlbedoColor = _previewValid ? new Color(.3f,1,.3f,.45f) : new Color(1,.15f,.1f,.5f);
+        // Where it may not stand the original shows no building: the dark plot alone, its barred part red, and a barred pointer.
+        _placementAim = _constructionPreview.Visible; _constructionPreview.Visible &= _previewValid;
+        PresentPlacementZone(true);
     }
 
     /// <summary>An upgraded building takes its new model; picking follows the new geometry.</summary>
     private void SwapBuildingModel(ConstructionSite site,BuildingVisual view,string building)
     {
-        view.Model.QueueFree();
+        _modelEffects.Remove(view.Model); view.Model.QueueFree();
         var model = TurnModel(LoadGlb(_constructionFiles[building],_teamColors[site.Team]),building); view.Root.AddChild(model);
         var data = ReadAppearance(_constructionFiles[building]);
         view.Model = model; view.Appearance = new UnitAppearance(model,data); view.Clips = BuildingStateClips(data);
@@ -398,7 +410,7 @@ public partial class Main
     private void PresentConstruction()
     {
         // Build-150: a building that fell out of the shown side's sight stays, as last seen, until its spot is seen.
-        using (SimProfiler.Time("hud fog")) PresentFog((float)GetProcessDeltaTime());
+        using (SimProfiler.Time("hud fog")) PresentFog((float)GetProcessDeltaTime()); PresentNet();
         // Build-167: the same views in the same order, without a query and a copied array every frame.
         _siteRemovals.Clear();
         foreach (int id in _constructionViews.Keys)
@@ -411,7 +423,7 @@ public partial class Main
             var structure = _structureViews[obstacle];
             _structureViews.Remove(obstacle); if (_selectedStructure == obstacle) _selectedStructure = null;
             _obstacleViews.Remove(obstacle); _buildingViews.Remove(old.Root);
-            structure.Ring.Hide();
+            structure.Ring.Hide(); ShowModelEffects(old.Model,NoEffects); _modelEffects.Remove(old.Model); old.Work?.Conceal();
             if (_buildingDestructions.Remove(id,out int tick)) StartBuildingCollapse(old,structure.Team,tick);
             else old.Root.QueueFree();
         }
@@ -424,7 +436,9 @@ public partial class Main
             if (!_constructionViews.TryGetValue(site.Id,out var view))
             {
                 var model = TurnModel(LoadGlb(_constructionFiles[rules.Name],_teamColors[site.Team]),rules.Name);
-                var root = new Node3D { Position = PositionOf(x,z),Name = "Building_"+site.Id };
+                var root = new Node3D { Position = site.Building != null ? BuildingSeat(rules.Name,x,z) : PositionOf(x,z),Name = "Building_"+site.Id };
+                // A building a mission raises stands turned as its script says.
+                if (_mission != null && _world.MissionAngles.TryGetValue(site.Id,out float turned)) { var q = Reforged.Install.MapScene.Rotation([0,0,turned]); model.Quaternion = new((float)q[0],(float)q[1],(float)q[2],(float)q[3]); }
                 root.AddChild(model); AddChild(root);
                 var appearanceData = ReadAppearance(_constructionFiles[rules.Name]);
                 var clips = BuildingStateClips(appearanceData);
@@ -442,36 +456,37 @@ public partial class Main
             view.Root.Visible = sight != SiteSight.Unknown;
             if (sight != SiteSight.Live)
             {
-                view.Live = false; view.Bar.Conceal(); view.Fire?.Refresh(0,_world.Tick);
+                view.Live = false; view.Bar.Conceal(); view.Work?.Conceal(); ShowModelEffects(view.Model,NoEffects); view.Fire?.Refresh(0,_world.Tick);
                 SetBuildingSpeed(view,_paused ? 0 : 1);
                 continue;
             }
             if (view.Building != rules.Name || _structureViews[site.Obstacle].Team != site.Team) SwapBuildingModel(site,view,rules.Name);
-            int stage = site.Complete ? 3 : (int)Math.Min(2,site.ProgressMicroTicks*3/(rules.DurationTicks*1_000_000L));
+            int stage = site.Complete ? 3 : site.Health*100L < _world.SiteMaxHealth(site)*33L ? 0 : site.Health*100L < _world.SiteMaxHealth(site)*66L ? 1 : 2;
             int maxHealth = _world.SiteMaxHealth(site);
             int damage = !site.Complete ? 0 : site.Health*100L <= maxHealth*33L ? 2 : site.Health*100L <= maxHealth*66L ? 1 : 0;
             if (view.Live && view.Stage == 3 && damage > view.DamageStage)
-                StartBuildingDust(view,site.Team,_world.Tick,false);
+                { if (!PlaySourceDamage(view,site.Team,damage)) StartBuildingDust(view,site.Team,_world.Tick,false); }
             view.Live = true;
-            if (stage != view.Stage || damage != view.DamageStage)
+            int working = PresentBuildingWork(site,view,stage,damage,out var workState);
+            if (stage != view.Stage || damage != view.DamageStage || working != view.WorkState)
             {
                 view.BarVertices = []; view.BarAnchorValid = false;
-                string clip = view.Clips[stage+damage]; view.Appearance.Apply(clip,0);
+                string clip = working != 0 && workState?.Clip is { Length: > 0 } busy ? busy : view.Clips[stage+damage].Clip; view.Appearance.Apply(clip,0,working != 0 && workState?.Clip is { Length: > 0 } ? workState.Name : view.Clips[stage+damage].State);
                 string? animation = BuildingAnimation(view,clip);
                 if (animation != null)
                 {
                     // glTF imports clips as one-shots. Healthy buildings keep running (the Mill's sails),
                     // including a missing construction state's healthy-clip fallback, shared by other instances.
-                    view.Player!.GetAnimation(animation).LoopMode = stage == 3 || clip == view.Clips[3]
+                    view.Player!.GetAnimation(animation).LoopMode = stage == 3 || clip == view.Clips[3].Clip
                         ? Animation.LoopModeEnum.Linear : Animation.LoopModeEnum.None;
                     view.Player.Play(animation); view.Player.Advance(0);
                 }
-                view.Stage = stage; view.DamageStage = damage;
+                view.Stage = stage; view.DamageStage = damage; view.WorkState = working;
             }
             SetBuildingSpeed(view,_paused ? 0 : 1);
             // Health includes damage taken during construction; completion percentage is shown separately in the console.
-            view.Bar.Refresh(site.Health,maxHealth);
-            var barPosition = _overheadBars && view.Bar.Visible ? BuildingBarPosition(_structureViews[site.Obstacle],view) : new Vector3(0,.14f,0);
+            PresentBib(view,GetProcessDeltaTime()); PresentWorkBar(site,view); view.Bar.Refresh(NoBars ? 0 : site.Health,maxHealth);
+            var barPosition = _overheadBars && (view.Bar.Visible || view.Work?.Visible == true) ? BuildingBarPosition(_structureViews[site.Obstacle],view) : new Vector3(0,.14f,0);
             // Build-172: a burning building's bar is burnt orange, even with team-coloured bars (a status, as in the original);
             // otherwise green / yellow / red by health, and a foundation's climbing health keeps the plain fill.
             var tint = site.Complete ? HealthTints.Of(site.Health*1000L,maxHealth*1000L,site.FirePpm > 0) : HealthTint.Healthy;
@@ -481,7 +496,7 @@ public partial class Main
             if (fireIntensity > 0 && _buildingFireLayers.Length > 0) view.Fire ??= new BuildingFireEffect(view.Root,site.RadiusMm/1000f,_buildingFireLayers);
             view.Fire?.Refresh(fireIntensity,_world.Tick);
         }
-        PresentBuildingDamage();
+        PresentBuildingDamage(); PresentPlaceEffects(); SourceEffects.Advance(_paused ? 0 : GetProcessDeltaTime()*_speed);
         if (_fogSmoke && _fogPhase < 99) FogSmokeInput();
     }
 }

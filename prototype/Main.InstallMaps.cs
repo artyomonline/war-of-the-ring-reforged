@@ -60,6 +60,7 @@ public partial class Main
         if (stem == null) return null;
         // Build-211: the Sandbox is cut from Bilbo's Bluffs.
         if (PackMap.IsSandbox(stem)) return install.Maps.Stems.Contains(PackMap.BilboStem,StringComparer.OrdinalIgnoreCase) ? PackMap.SandboxStem : null;
+        if (PackMap.CampaignStems.FirstOrDefault(s => s.Equals(stem,StringComparison.OrdinalIgnoreCase)) is { } mission) return mission;
         return install.Maps.Stems.FirstOrDefault(s => s.Equals(stem,StringComparison.OrdinalIgnoreCase));
     }
 

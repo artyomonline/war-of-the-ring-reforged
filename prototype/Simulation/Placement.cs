@@ -51,11 +51,27 @@ public sealed partial class SimWorld
             .Concat(ConstructionSites.Values.Where(s => s.Team == team && s.Complete)
                 .Select(s => { var (x,z) = SitePosition(s); return (x,z,PlacementRadiusMm.GetValueOrDefault(SiteRules(s).Name)); }));
 
+    /// <summary>Mac fork: where the side's buildings let new ones stand.</summary>
+    public IEnumerable<(int X,int Z,int Radius)> BuildingZones(int team) => PlacementAnchors(team).Where(a => a.Radius > 0);
+
+    /// <summary>Mac fork: whether this point of a plot being chosen lets the building stand (for the picture only).</summary>
+    public bool PlotOpen(int team,BuildingPlacement placement,int x,int z,int px,int pz,bool dark = false)
+    {
+        if (px < 0 || pz < 0 || px >= Navigation.Width*Navigation.CellSize || pz >= Navigation.Height*Navigation.CellSize) return false;
+        if (placement.MustBeNear && !PlacementAnchors(team).Any(a => DistanceSquared(a.X,a.Z,x,z) <= (long)a.Radius*a.Radius) && !PlacementAnchors(team).Any(a => DistanceSquared(a.X,a.Z,px,pz) <= (long)a.Radius*a.Radius)) return false;
+        if (dark && !IsCorrupted(team,px,pz)) return false;
+        foreach (var source in Resources.Values) if (ResourceClearanceMm.TryGetValue(source.Kind,out int clearance) && DistanceSquared(source.X,source.Z,px,pz) < (long)clearance*clearance) return false;
+        int cell = pz/Navigation.CellSize*Navigation.Width+px/Navigation.CellSize; if (BuildingGround is { } ground && !ground[cell] || !Navigation.CanStand(cell)) return false;
+        foreach (var site in ConstructionSites.Values) if (site.Building == null && Navigation.ObstacleCovers(site.Obstacle,cell)) return false;
+        return true;
+    }
+
     /// <summary>Rules, prerequisites and cost, independent of where the building goes.</summary>
     public bool CanStartBuilding(int team,string building,out string reason)
     {
         reason = "Unknown building";
         if (!BuildingRules.TryGetValue(building,out var rules) || !Placements.ContainsKey(building) || !Economies.TryGetValue(team,out var bank)) return false;
+        if (Mission?.Closes(team,building) == true) { reason = "Not available in this mission"; return false; }
         if (MissingPrerequisite(team,rules.Prerequisites) is { } missing) { reason = RequirementReason(missing); return false; }
         if (bank.FoodMilli < rules.FoodCost*1000L || bank.OreMilli < rules.OreCost*1000L) { reason = "Insufficient resources"; return false; }
         reason = "Ready to build"; return true;
@@ -80,11 +96,12 @@ public sealed partial class SimWorld
         { reason = "Too far from your buildings"; return false; }
         // Build-133: the Evil side builds on corrupted ground only (a War Post, a Slaughterhouse or a Smelter excepted).
         if (!ignoreCorruption && Corruption != null && Corruption.Only.Contains(building) && !IsCorrupted(team,x,z)) { reason = NeedsCorruption; return false; }
-        return FootprintClear(footprint,out reason,ignoreUnits);
+        return FootprintClear(footprint,out reason,ignoreUnits,team);
     }
 
-    /// <summary>The ground under a footprint: source building passability, resource clearance, other structures and units.</summary>
-    private bool FootprintClear(NavigationFootprint footprint,out string reason,bool ignoreUnits)
+    /// <summary>The ground under a footprint: source building passability, resource clearance, other structures and units. As in the original
+    /// (Rings.exe 0x523c94) a side's own people and its allies are never in the way of its foundation: they leave once it is laid.</summary>
+    private bool FootprintClear(NavigationFootprint footprint,out string reason,bool ignoreUnits,int team = -1)
     {
         if (Resources.Values.Any(r => ResourceClearanceMm.TryGetValue(r.Kind,out int clearance) && GridNavigation.FootprintBlocks(footprint,r.X,r.Z,r.X,r.Z,clearance)))
         { reason = TooCloseToResource; return false; }
@@ -94,7 +111,7 @@ public sealed partial class SimWorld
             if (!Navigation.CanStand(covered) || ConstructionSites.Values.Any(s => s.Building == null && Navigation.ObstacleCovers(s.Obstacle,covered)))
             { reason = "Too close to another structure or resource"; return false; }
         }
-        if (!ignoreUnits) foreach (var unit in ActiveUnits.Where(u => u.Present))
+        if (!ignoreUnits) foreach (var unit in ActiveUnits.Where(u => u.Present && (team < 0 || Enemies(team,u.Team))))
         {
             var (tx,tz) = unit.TransitNode >= 0 ? Navigation.Center(unit.TransitNode) : (unit.X,unit.Z);
             if (GridNavigation.FootprintBlocks(footprint,unit.X,unit.Z,tx,tz,unit.Definition.BodyRadiusMm)) { reason = UnitBlocksFoundation; return false; }
@@ -103,13 +120,14 @@ public sealed partial class SimWorld
     }
 
     public const string UnitBlocksFoundation = "Placement blocked by a unit";
+    public const string NoWayToSite = "the builder has no way to that place";
     /// <summary>How long a worker at the spot waits for units to clear it before giving up the foundation.</summary>
     public const int FoundationPatienceTicks = 10*TicksPerSecond;
     /// <summary>Workers that gave up a foundation on this tick, and why, for the player's notice.</summary>
     public List<(int Team,int Unit,string Reason)> FoundationFailures { get; } = [];
 
-    /// <summary>The order checks the building could go there; the foundation is laid, and paid for, once a worker
-    /// stands beside its spot (Warcraft style), so a far-off worker does not raise a building across the map.</summary>
+    /// <summary>The foundation is laid, and paid for, as soon as the builder takes the order up, wherever he is, provided his side sees the four
+    /// corners of its ground at that moment (Rings.exe 0x455727: 0x53329a for each corner, then 0x51fa20); else he walks there until it does.</summary>
     private void PlaceBuilding(SimCommand command,bool activating)
     {
         if (command.Target < 0 || command.Target >= PlaceableBuildings.Count) return;
@@ -130,7 +148,7 @@ public sealed partial class SimWorld
             if (!CanPlaceBuilding(command.Team,building,command.Cell,out _,ignoreUnits: true)) return;
             var footprint = PlacementFootprint(building,command.Cell)!;
             // A worker must be able to reach a spot outside the new footprint.
-            if (!ready.Any(u => EconomyRouteCandidates(u,PlacementArea(building,command.Cell),n => PlacementSpot(u,footprint,n)).Any())) return;
+            if (!ready.Any(u => EconomyRouteCandidates(u,PlacementArea(building,command.Cell),n => PlacementSpot(u,footprint,n)).Any())) { FoundationFailures.Add((command.Team,ready[0].Id,NoWayToSite)); return; }
         }
         foreach (var unit in ready)
         {
@@ -139,7 +157,7 @@ public sealed partial class SimWorld
             else { unit.Order = OrderKind.PlaceBuilding; unit.OrderTarget = command.Target; unit.PlacementCell = command.Cell; }
             unit.GatherPlanTick = -1;
         }
-        // A worker already standing beside the spot lays it at once; the rest set off.
+        // Where the side sees the spot the foundation is there at once and they set off for it; else the first of them has to come into view of it.
         if (site == null) foreach (var unit in ready) ApproachPlacement(unit);
     }
 
@@ -168,6 +186,11 @@ public sealed partial class SimWorld
         unit.Target = -1; unit.AutoEngage = false;
         string building = PlaceableBuildings[unit.OrderTarget]; int cell = unit.PlacementCell;
         if (Foundation(unit.Team,building,cell) is { } laid) { JoinFoundation(unit,laid); return; }
+        if (SpotInSight(unit.Team,Navigation.Center(cell),Placements[building].Polygon.Max(p => Math.Max(Math.Abs(p.X),Math.Abs(p.Z)))+1000) && PlacementFootprint(building,cell) is { } seen && CanPlaceBuilding(unit.Team,building,cell,out _))
+        {
+            JoinFoundation(unit,LayFoundation(unit.Team,building,cell,seen)); LeaveFoundation(unit,(other,px,pz) => GridNavigation.FootprintBlocks(seen,px,pz,px,pz,other.Definition.BodyRadiusMm));
+            RebaseGround(unit); unit.Goal = -1; unit.Path.Clear(); unit.Waypoint = 0; return;
+        }
         if (unit.Goal >= 0 || unit.TransitNode >= 0 || unit.YieldFor >= 0) return;
         if (PlacementFootprint(building,cell) is not { } footprint) { AbandonFoundation(unit,"Choose open ground inside the map"); return; }
         if (!BesideFootprint(unit,footprint,unit.X,unit.Z))
@@ -176,13 +199,24 @@ public sealed partial class SimWorld
             unit.GatherPlanTick = Tick;
             // Every spot can be taken for a moment by other workers; only a lasting failure gives up.
             if (PlanEconomyRoute(unit,PlacementArea(building,cell),allowed: n => PlacementSpot(unit,footprint,n))) unit.PlacementWaitTick = -1;
-            else Persevere(unit,"The building site cannot be reached");
+            else Persevere(unit,NoWayToSite);
             return;
         }
-        if (CanPlaceBuilding(unit.Team,building,cell,out string reason)) { JoinFoundation(unit,LayFoundation(unit.Team,building,cell,footprint)); return; }
-        var (x,z) = Navigation.Center(cell);
-        AwaitClearGround(unit,reason,x,z,Placements[building].InteractionRadiusMm,
-            (other,px,pz) => GridNavigation.FootprintBlocks(footprint,px,pz,px,pz,other.Definition.BodyRadiusMm));
+        if (CanPlaceBuilding(unit.Team,building,cell,out string reason)) { JoinFoundation(unit,LayFoundation(unit.Team,building,cell,footprint)); LeaveFoundation(unit,(other,px,pz) => GridNavigation.FootprintBlocks(footprint,px,pz,px,pz,other.Definition.BodyRadiusMm)); return; }
+        AwaitClearGround(unit,reason);
+    }
+
+    /// <summary>Whether the side sees the four corners of a building's ground now; a corner counts as seen when any cell that meets there is.</summary>
+    private bool SpotInSight(int team,(int X,int Z) at,int half)
+    {
+        if (!FogOfWar || team < 0) return true;
+        bool Corner(int x,int z)
+        {
+            int wide = Navigation.Width*Navigation.CellSize-1,deep = Navigation.Height*Navigation.CellSize-1; if (x < 0 || z < 0 || x > wide || z > deep) return false;
+            for (int k = 0; k < 4; k++) if (InSight(team,Math.Clamp(x+(k%2*2-1)*1000,0,wide),Math.Clamp(z+(k/2*2-1)*1000,0,deep))) return true;
+            return false;
+        }
+        return Corner(at.X-half,at.Z-half) && Corner(at.X+half,at.Z-half) && Corner(at.X-half,at.Z+half) && Corner(at.X+half,at.Z+half);
     }
 
     private ConstructionSite LayFoundation(int team,string building,int cell,NavigationFootprint footprint,bool free = false)
@@ -220,20 +254,22 @@ public sealed partial class SimWorld
         AbandonFoundation(unit,reason); return false;
     }
 
-    /// <summary>A worker at the spot waits while units stand on it. Its own team's idle units step aside, as Warcraft's
-    /// peasants clear a building spot; anyone else may still leave. Other refusals end the order at once.</summary>
-    private void AwaitClearGround(SimUnit unit,string reason,int x,int z,int radiusMm,Func<SimUnit,int,int,bool> blocks)
+    /// <summary>A worker at the spot waits while a foe stands on it. Other refusals end the order at once.</summary>
+    private void AwaitClearGround(SimUnit unit,string reason) { if (reason != UnitBlocksFoundation) AbandonFoundation(unit,reason); else Persevere(unit,reason); }
+
+    /// <summary>The foundation is laid at once, and whoever of its side stands on it walks out to the nearest free ground (Rings.exe 0x455bd4:
+    /// the building is raised, then everyone found within its box is sent to where he can stand).</summary>
+    private void LeaveFoundation(SimUnit builder,Func<SimUnit,int,int,bool> covers)
     {
-        if (reason != UnitBlocksFoundation) { AbandonFoundation(unit,reason); return; }
-        if (!Persevere(unit,reason) || (Tick-unit.PlacementWaitTick)%TicksPerSecond != 0) return;
-        foreach (var idle in ActiveUnits.Where(u => u.Team == unit.Team && u.Present && u.Order is OrderKind.Idle or OrderKind.Stop
-            && u.Target < 0 && u.Goal < 0 && u.TransitNode < 0 && blocks(u,u.X,u.Z)).ToArray())
+        var inside = ActiveUnits.Where(u => u.Present && u.InsideSite < 0 && u.Node < Navigation.GroundCount && !Enemies(builder.Team,u.Team) && covers(u,u.X,u.Z)).ToArray(); if (inside.Length == 0) return;
+        var still = ActiveUnits.Where(u => u.Present && !inside.Contains(u)).ToArray(); var given = new HashSet<int>();
+        foreach (var unit in inside)
         {
-            var nav = Nav(idle);
-            var covered = nav.NearbyNodes(x,z,radiusMm+idle.Definition.BodyRadiusMm)
-                .Where(n => n < nav.GroundCount && blocks(idle,nav.Center(n).X,nav.Center(n).Z)).ToHashSet();
-            int aside = nav.Nearest(idle.Node,covered,connectedTo: idle.Node);
-            if (aside >= 0) Apply(new(Tick,_sequence++,idle.Team,[idle.Id],aside,Kind: OrderKind.Move),activating: true);
+            var taken = OccupiedNodes(unit.Id,still); taken.UnionWith(given); var nav = Nav(unit);
+            int spot = nav.Nearest(unit.Node,taken,radius: 40,connectedTo: builder.Node); if (spot < 0) spot = nav.Nearest(unit.Node,given,radius: 40); if (spot < 0) continue;
+            CancelStrike(unit); if (unit.YieldFor >= 0) unit.YieldFor = unit.YieldGoal = -1; unit.FreeTo = spot; unit.Pinned = 0; unit.IdleGuardOrigin = unit.MarchAnchor = -1;
+            if (unit.ReturningToRest) { unit.ReturningToRest = false; unit.Goal = -1; unit.Path.Clear(); unit.Waypoint = 0; } else if (unit.Goal >= 0 && !nav.CanStand(unit.Goal)) unit.Goal = spot;
+            var (x,z) = Navigation.Center(spot); Navigation.AddBodyNodes(given,x,Navigation.GroundHeight(x,z),z,unit.Definition.BodyHeightMm,unit.Definition.BodyRadiusMm*2,unit.Definition.BodyHeightMm); given.Add(spot);
         }
     }
 

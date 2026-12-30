@@ -22,11 +22,14 @@ public partial class Main
     private FogOverlay? _fogOverlay;
 
     /// <summary>Whose knowledge of units and buildings the view shows: yours, an observer's chosen side, or everything
-    /// (-1: every player together sees all units and buildings, each side its own).</summary>
-    private int ViewTeam => _revealMap ? -1 : _observing ? Math.Max(-1,_visionTeam) : PlayerTeam;
+    /// (-1: every player together sees all units and buildings, each side its own). A mission's scene hides nothing: it shows
+    /// the camp or the beast its lines speak of, though your side has not found them.</summary>
+    private int ViewTeam => _revealMap || SceneSeesAll ? -1 : _observing ? Math.Max(-1,_visionTeam) : PlayerTeam;
+    private bool Held => _paused || _netHeld;
+    private bool SceneSeesAll => MissionScene && _mission is not { SceneFogged: true };
     private bool Fogged => _world?.FogOfWar == true && ViewTeam >= 0;
     /// <summary>Whose sight the haze leaves clear: yours; for an observer every player's together, one side's, or none.</summary>
-    private int[] HazeTeams => _world?.FogOfWar != true || _revealMap ? [] : !_observing ? [PlayerTeam]
+    private int[] HazeTeams => _world?.FogOfWar != true || _revealMap || SceneSeesAll ? [] : !_observing ? [PlayerTeam]
         : _visionTeam >= 0 ? [_visionTeam] : _visionTeam == AllSides ? [.. _world.Contenders] : [];
 
     private void StartFogOfWar()

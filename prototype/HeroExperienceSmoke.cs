@@ -22,7 +22,8 @@ public partial class Main
             _experienceAttackClips.Add(view.Clip);
             _experienceAttackClipMatches &= view.Clip==clip && view.Player?.CurrentAnimation.ToString().EndsWith(clip)==true;
         }
-        if (w.HeroLevelEvents.Count>0 && _elvenBursts.Any(b=>b.Target==_experienceHero && b.Effect.VisibleSprites>0)) _experienceEffectSeen=true;
+        if (w.HeroLevelEvents.Count>0 && (_elvenBursts.Any(b=>b.Target==_experienceHero && b.Effect.VisibleSprites>0)
+            || _spellNodes.Any(n=>n.Target==_experienceHero && n.Node.Name.ToString().StartsWith("SpellEffect_335")))) _experienceEffectSeen=true;
         void CaptureLevel(string stage)
         {
             if(_capture!="")_=CaptureFrame(false,System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_capture)!,
@@ -73,7 +74,7 @@ public partial class Main
                 var advanced=w.Units[_experienceHero];
                 _experienceChecks["combat_reaches_level_2_and_updates_hud"] = advanced.HeroLevel==2 && _commands.DisplayedHeroLevel==$"{GameText.T("tip.level")} 2";
                 _experienceChecks["level_up_preserves_wounded_health_fraction"] = advanced.MaxHealth==510 && advanced.HealthMilli==255000;
-                _experienceChecks["original_level_up_effect_and_sound_loaded"] = _elvenVisuals.ContainsKey(335) && _abilitySounds.Any(s=>s.EventId==412) && _experienceEffectSeen;
+                _experienceChecks["level_up_sounds_loaded_and_no_flash"] = _abilitySounds.Any(s=>s.EventId==412) && !_experienceEffectSeen;
                 _experienceChecks["hero_glow_follows_movement"] = _views[_experienceHero].HeroGlow!.Ground.GlobalPosition
                     .DistanceTo(_views[_experienceHero].Root.GlobalPosition)<.001f;
                 advanced.ExperienceMicro=775000000;CaptureLevel("level-up");break;
@@ -107,7 +108,7 @@ public partial class Main
                 _experienceProducer=producer.Id;
                 _experienceTrainCommands=w.Commands.Count(c=>c.Kind==OrderKind.Train && c.Team==0 && c.Target==producer.Id);
                 w.InstantBuildTeams.Add(0);
-                _selected.Clear();_selectedStructure=w.ConstructionSites[producer.Id].Obstacle;_orders.Cancel();_buildMenu=false;
+                _selected.Clear();_selectedStructure=w.ConstructionSites[producer.Id].Obstacle;_orders.Cancel();
                 _focus=PositionOf(producer.X,producer.Z);_distance=40;UpdateCamera();break;
             case 132:
                 int slot=Array.IndexOf(w.Producers[_experienceProducer].Units,"UNIT_G_HERO_ARAGORN");

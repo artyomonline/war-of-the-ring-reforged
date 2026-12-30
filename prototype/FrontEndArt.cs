@@ -88,6 +88,34 @@ public sealed class FrontEndArt
         return _fonts.Values.Last();
     }
 
+    /// <summary>The capitals of the report's headings (FONT_GOBLIN_HAND), read from the install's own font file.</summary>
+    private SortedDictionary<int,FontFile>? _goblin;
+    public Font? Goblin(int pixels)
+    {
+        if (_goblin == null)
+        {
+            _goblin = []; if (InstallArt.Bytes("Fonts/Goblin_Hand.lfn") is { } data)
+                foreach (var page in Reforged.Install.PackFrontEnd.ParseFont(data))
+                {
+                    int size = (int)page.Size,baseline = size*4/5; using var image = Image.CreateFromData(page.Image.Width,page.Image.Height,false,Image.Format.Rgba8,page.Image.Pixels);
+                    const int f = Finer; Sharpen(image); int drawn = size*f; baseline *= f; var font = new FontFile { FixedSize = drawn,FixedSizeScaleMode = TextServer.FixedSizeScaleMode.Enabled,GenerateMipmaps = true,Fallbacks = [ThemeDB.FallbackFont] }; var key = new Vector2I(drawn,0);
+                    font.SetTextureImage(0,key,0,image); font.SetCacheAscent(0,drawn,baseline); font.SetCacheDescent(0,drawn,drawn-baseline);
+                    foreach (var g in page.Glyphs) { font.SetGlyphAdvance(0,drawn,g.Char,new((g.Advance+page.Spacing)*f,0)); font.SetGlyphOffset(0,key,g.Char,new(0,-baseline)); font.SetGlyphSize(0,key,g.Char,new(g.Width*f,g.Height*f)); font.SetGlyphUVRect(0,key,g.Char,new(g.X*f,g.Y*f,g.Width*f,g.Height*f)); font.SetGlyphTextureIdx(0,key,g.Char,0); }
+                    font.SetGlyphAdvance(0,drawn,' ',new((page.Space+page.Spacing)*f,0)); font.SetGlyphSize(0,key,' ',Vector2.Zero); _goblin[size] = font;
+                }
+        }
+        if (_goblin.Count == 0) return null; foreach (var (size,font) in _goblin) if (size >= pixels) return font; return _goblin.Values.Last();
+    }
+
+    /// <summary>The original's letters are pictures for a screen of 1024 by 768; a Retina screen shows them twice as large and more. They are drawn four times finer here, and
+    /// their edges made firm again, so they stay crisp at any size.</summary>
+    private const int Finer = 4;
+    private static void Sharpen(Image image)
+    {
+        image.Convert(Image.Format.Rgba8); image.Resize(image.GetWidth()*Finer,image.GetHeight()*Finer,Image.Interpolation.Cubic); var data = image.GetData();
+        for (int i = 3; i < data.Length; i += 4) data[i] = (byte)Math.Clamp((data[i]-127.5f)*2.4f+127.5f,0,255); using var made = Image.CreateFromData(image.GetWidth(),image.GetHeight(),false,Image.Format.Rgba8,data); image.CopyFrom(made);
+    }
+
     private void LoadFonts(string path)
     {
         if (!InstallFiles.Exists(path)) return;
@@ -97,23 +125,24 @@ public sealed class FrontEndArt
             int size = page.GetProperty("size").GetInt32(),baseline = page.GetProperty("baseline").GetInt32();
             int spacing = page.GetProperty("spacing").GetInt32();
             using var image = InstallFiles.LoadImage(Inside(Folder,page.GetProperty("file").GetString()!));
-            var font = new FontFile { FixedSize = size,FixedSizeScaleMode = TextServer.FixedSizeScaleMode.Enabled,
+            const int f = Finer; Sharpen(image); int drawn = size*f; baseline *= f; spacing *= f;
+            var font = new FontFile { FixedSize = drawn,FixedSizeScaleMode = TextServer.FixedSizeScaleMode.Enabled,
                 GenerateMipmaps = true,Fallbacks = [ThemeDB.FallbackFont] };
-            var key = new Vector2I(size,0);
+            var key = new Vector2I(drawn,0);
             font.SetTextureImage(0,key,0,image);
-            font.SetCacheAscent(0,size,baseline); font.SetCacheDescent(0,size,size-baseline);
+            font.SetCacheAscent(0,drawn,baseline); font.SetCacheDescent(0,drawn,drawn-baseline);
             foreach (var glyph in page.GetProperty("glyphs").EnumerateArray())
             {
                 int code = glyph.GetProperty("char").GetInt32();
-                float width = glyph.GetProperty("width").GetInt32(),height = glyph.GetProperty("height").GetInt32();
-                font.SetGlyphAdvance(0,size,code,new(glyph.GetProperty("advance").GetInt32()+spacing,0));
+                float width = glyph.GetProperty("width").GetInt32()*f,height = glyph.GetProperty("height").GetInt32()*f;
+                font.SetGlyphAdvance(0,drawn,code,new(glyph.GetProperty("advance").GetInt32()*f+spacing,0));
                 font.SetGlyphOffset(0,key,code,new(0,-baseline));
                 font.SetGlyphSize(0,key,code,new(width,height));
-                font.SetGlyphUVRect(0,key,code,new(glyph.GetProperty("x").GetInt32(),glyph.GetProperty("y").GetInt32(),width,height));
+                font.SetGlyphUVRect(0,key,code,new(glyph.GetProperty("x").GetInt32()*f,glyph.GetProperty("y").GetInt32()*f,width,height));
                 font.SetGlyphTextureIdx(0,key,code,0);
             }
             // The source has no space glyph; its header gives the space's width.
-            font.SetGlyphAdvance(0,size,' ',new(page.GetProperty("space").GetInt32()+spacing,0));
+            font.SetGlyphAdvance(0,drawn,' ',new(page.GetProperty("space").GetInt32()*f+spacing,0));
             font.SetGlyphSize(0,key,' ',Vector2.Zero);
             _fonts[size] = font;
         }

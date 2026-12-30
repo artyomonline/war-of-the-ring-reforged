@@ -6,7 +6,7 @@ namespace Reforged.Simulation;
 /// and the unit's own CanEnterWatchtower; the GarrisonProfiles lists are not consulted, so the Uruk-Hai, Orc Bowman and Slasher,
 /// Haradrim Slayer, Goblin Spearman, Slavemaster, Wraith and the Evil heroes but the Nazgul King may enter (the manual: "unmounted
 /// non-worker units"). A unit ordered onto its own finished tower walks there and goes inside; inside it is out of the battle
-/// (not present: no target, no sight, no regeneration) and only adds to the rate of fire. Rings.exe ejects every occupant when the
+/// (not present: no target, no sight), heals at its idle rate and adds to the rate of fire. Rings.exe ejects every occupant when the
 /// tower falls or changes hands (two "eject all" loops, 0x519f68 and 0x51aa68); the player sends one out by its garrison box.
 /// The Ballista's bolt keeps its own pace (the guide: "NOT measured by the number of units").</summary>
 public sealed partial class SimUnit
@@ -68,7 +68,7 @@ public sealed partial class SimWorld
     }
 
     public void EnqueueUngarrison(int team,int site,int unit = -1)
-        => Commands.Add(new(Tick,_sequence++,team,[],unit,site,OrderKind.Ungarrison));
+        => Submit(new(Tick,_sequence,team,[],unit,site,OrderKind.Ungarrison));
 
     /// <summary>The Ungarrison command: Target is the tower, Cell the occupant (-1 for all of them).</summary>
     private void Ungarrison(SimCommand command)

@@ -164,14 +164,13 @@ public partial class Main
                     _evilChecks["evil_tooltip_capture_shows_savage_influence"]=_commands.DisplayedTooltipTitle==ShownAbility(16,"Savage Influence");
                     _=CaptureFrame(false,Shot("tooltip"));_evilTooltipCaptured=true;_evilSandboxMark=_frames;break;
                 }
-                _evilChecks["slavemaster_selected_shows_the_build_button"] = _selected.Contains(Unit(EvilSlavemaster).Id) && _commands.BuildButton.Visible;
-                _evilChecks["slavemaster_build_and_whip_controls_coexist"] = _commands.BuildButton.Visible && _commands.AbilityButton(1).Visible
-                    && !_commands.AdvancedBuildButton.Visible;
-                Click(_commands.BuildButton.GetGlobalRect().GetCenter()); Next(); break;
+                _evilChecks["slavemaster_selected_shows_the_build_button"] = _selected.Contains(Unit(EvilSlavemaster).Id) && _commands.ConstructionShown(EvilWarPost);
+                _evilChecks["slavemaster_build_and_whip_controls_coexist"] = _commands.ConstructionShown(EvilWarPost) && _commands.AbilityButton(1).Visible && !_commands.BuildPanel;
+                Next(); break;
             case 4:
                 if (!Wait(4)) break;
                 var posts = PageChoices();
-                _evilChecks["slavemaster_build_page_offers_only_the_war_post"] = _buildMenu && posts.Length == 1 && posts[0].Building == EvilWarPost
+                _evilChecks["slavemaster_build_page_offers_only_the_war_post"] = posts.Length == 1 && posts[0].Building == EvilWarPost
                     && _commands.ConstructionButton(EvilWarPost).Visible && !_commands.ConstructionButton(EvilWarPost).Disabled;
                 _evilNotes["war_post_tooltip"] = _commands.ConstructionButton(EvilWarPost).TooltipText.Replace('\n','/');
                 if (_capture != "") _ = CaptureFrame(false,Shot("warpost"));
@@ -181,11 +180,11 @@ public partial class Main
                 Click(UnitPoint(Unit(EvilGoblin))); Next(); break;
             case 6:
                 if (!Wait(6)) break;
-                Click(_commands.BuildButton.GetGlobalRect().GetCenter()); Next(); break;
+                Next(); break;
             case 7:
                 if (!Wait(4)) break;
                 var basic = PageChoices().Select(c => c.Building).ToArray();
-                _evilChecks["goblin_build_page_is_the_evil_palette"] = _buildMenu && basic.Contains(EvilHovel) && basic.Contains("BUILDING_E_ORC_BARRACKS") && basic.Contains(EvilFortress)
+                _evilChecks["goblin_build_page_is_the_evil_palette"] = _commands.BuildPanel && basic.Contains(EvilHovel) && basic.Contains("BUILDING_E_ORC_BARRACKS") && basic.Contains(EvilFortress)
                     && !basic.Contains(EvilWarPost) && basic.All(b => b.StartsWith("BUILDING_E_"));
                 _evilNotes["goblin_basic_page"] = string.Join(", ",basic.Select(b => b.Replace("BUILDING_E_","")));
                 if (_capture != "") _ = CaptureFrame(false,Shot("goblin-build"));

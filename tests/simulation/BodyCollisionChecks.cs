@@ -17,12 +17,12 @@ static class BodyCollisionChecks
             foreach (var a in world.Units) foreach (var b in world.Units.Where(u => u.Id > a.Id && u.Health > 0))
             {
                 if (a.Health <= 0) continue;
-                if (SimWorld.BodiesOverlap(a,b)) throw new Exception("variable bodies overlapped");
+                if (world.BodiesOverlap(a,b)) throw new Exception("variable bodies overlapped");
                 foreach (double f in new[] {.25,.5,.75})
                 {
                     var p = MovementPlayback.Sample(a.Movement,f); var q = MovementPlayback.Sample(b.Movement,f);
                     if (p.Y+a.Definition.BodyHeightMm <= q.Y || q.Y+b.Definition.BodyHeightMm <= p.Y) continue;
-                    int gap = SimWorld.BodySeparation(a,b);
+                    int gap = world.BodySeparation(a,b);
                     if ((p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z) < (long)gap*gap-4) throw new Exception("variable bodies overlapped during playback");
                 }
             }
@@ -34,7 +34,7 @@ static class BodyCollisionChecks
         try { spawn.Spawn(0,406,Body(693)); check(false,"overlapping unequal bodies must reject spawn"); }
         catch (ArgumentException) { check(true,"spawn uses the sum of unequal body radii"); }
         var small = spawn.Spawn(0,407,Body(350));
-        check(!SimWorld.BodiesOverlap(spawn.Units[0],small),"unequal bodies can stand at a valid separation");
+        check(!spawn.BodiesOverlap(spawn.Units[0],small),"unequal bodies can stand at a valid separation");
         try { Open().Spawn(0,0,Body(927)); check(false,"large body must fit map boundary"); }
         catch (ArgumentException) { check(true,"map boundary clearance uses body radius"); }
 

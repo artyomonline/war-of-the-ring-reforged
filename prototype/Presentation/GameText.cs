@@ -82,6 +82,9 @@ public static class GameText
 
     public static string? TryRef(string? reference,params object?[] args) => reference is { Length: > 0 } && Original(reference) is { } text ? Format(text,args) : null;
 
+    /// <summary>All the texts of one of the install's tables, in the order of their ids.</summary>
+    public static IEnumerable<string> Table(string name) => Tables.TryGetValue(name,out var table) ? table.OrderBy(p => p.Key).Select(p => p.Value) : [];
+
     /// <summary>The install's text of a reference, skipping the stubs the shipped tables still hold (placeholders).</summary>
     private static string? Original(string reference)
     {

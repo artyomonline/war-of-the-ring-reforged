@@ -55,7 +55,7 @@ public sealed class WorldObject
     public required double[] Angles { get; init; }
     public required uint[] RawWords { get; init; }
     public required bool[] Flags { get; init; }
-    public required uint ObjectId { get; init; }
+    public required uint ObjectId { get; set; }
     public required uint[][] Pairs { get; init; }
     public uint Owner => RawWords[0];
     // Filled by WorldScene.Resolve (world_scene.resolve_objects).
@@ -152,10 +152,14 @@ public sealed record WorldLake(uint Id,string Name,float Height,uint[] RawWordsA
 
 public sealed record WorldDecal(uint ObjectId,uint DecalId,double[] Position,double[] Scale,double[] Angles,uint ColorArgb,double Alpha,byte Priority,byte[] Flags);
 
+public sealed record WorldFlight(uint Name,uint Milliseconds,bool Even,uint[][] Eye,uint[][] Ease,uint[][] Keys);
+
 public sealed class WorldTail
 {
     /// <summary>Build-212: the camera waypoints, twelve words each (source position and angles as float words from 4).</summary>
     public uint[][] CameraWaypoints { get; init; } = [];
+    /// <summary>Mac fork: the camera flights the mission scripts name.</summary>
+    public List<WorldFlight> Flights { get; init; } = [];
     public required uint[] TimeOfDay { get; init; }
     public required uint[][] SunKeyframes { get; init; }
     public required uint[] Grass { get; init; }
@@ -164,6 +168,8 @@ public sealed class WorldTail
     public required uint[] Final { get; init; }
     public required int Fog { get; init; }
     public required int Lights { get; init; }
+    /// <summary>Mac fork: how far the view may go, by the name (a number of the name table) the mission scripts use.</summary>
+    public List<(uint Name,float[] Limits)> Boundaries { get; init; } = [];
 }
 
 /// <summary>Build-208: a shipped .wor level, ported from tools/wor.py and tools/world_scene.py (their docstrings and
@@ -702,27 +708,29 @@ public sealed class World
         return (result,selected);
     }
 
-    private static void Curve(Reader r,bool quaternion)
+    private static (bool Even,uint[][] Rows) Curve(Reader r,bool quaternion)
     {
-        r.Version(101);
+        r.Version(101); bool even = false;
         r.Words(quaternion ? 2 : 3);
         if (!quaternion)
         {
-            r.U8();
+            even = r.U8() != 0;
             if (r.Boolean()) { uint rows = r.U32(), columns = r.U32(); r.Words((long)rows*columns); }
         }
-        r.WordRows(r.U32(),quaternion ? 24 : 21);
+        return (even,r.WordRows(r.U32(),quaternion ? 24 : 21));
     }
 
     private static WorldTail ReadTail(Reader r,int[] grid)
     {
         var waypoints = r.Boolean() ? r.WordRows(r.U32(),12) : [];
-        int lights = 0;
+        int lights = 0; var flights = new List<WorldFlight>();
         for (uint n = r.Boolean() ? r.U32() : 0; n > 0; n--, lights++)
         {
-            r.U32(); r.U8(); r.U8(); r.U32(); r.U32();
-            Curve(r,false); Curve(r,true); Curve(r,false);
-            r.WordRows(r.U32(),17);
+            // Mac fork: these "lights" are the camera's flights: a name, a length in milliseconds, the eye's curve, its turning,
+            // the easing of time, and the keys (eye and looked-at point).
+            uint name = r.U32(); r.U8(); r.U8(); r.U32(); uint length = r.U32();
+            var eye = Curve(r,false); Curve(r,true); var ease = Curve(r,false);
+            flights.Add(new(name,length,eye.Even,eye.Rows,ease.Rows,r.WordRows(r.U32(),17)));
         }
         r.Words(((grid[0] >> 1)+1L)*((grid[1] >> 1)+1));
         var timeOfDay = new uint[9];
@@ -755,9 +763,10 @@ public sealed class World
             decals.Add(new(objectId,decalId,[.. position.Select(v => (double)v)],[.. scale.Select(v => (double)v)],angles,words[3],alpha,flags[0],flags[1..]));
         }
         int fog = 0;
-        for (uint n = r.U32(); n > 0; n--, fog++) { r.U32(); r.Floats(4); r.Read(32768); }
+        var boundaries = new List<(uint Name,float[] Limits)>();
+        for (uint n = r.U32(); n > 0; n--, fog++) { boundaries.Add((r.U32(),r.Floats(4))); r.Read(32768); }
         uint[] final = [r.U8(),r.U32(),r.U32(),r.U32(),r.U32()];
         if (r.Pos != r.Data.Length) throw new InvalidDataException($"trailing world records at 0x{r.Pos:x}");
-        return new WorldTail { CameraWaypoints = waypoints, TimeOfDay = timeOfDay, SunKeyframes = keys, Grass = grass, Markers = markers, Decals = decals, Final = final, Fog = fog, Lights = lights };
+        return new WorldTail { CameraWaypoints = waypoints, TimeOfDay = timeOfDay, SunKeyframes = keys, Grass = grass, Markers = markers, Decals = decals, Final = final, Fog = fog, Lights = lights, Flights = flights, Boundaries = boundaries };
     }
 }

@@ -21,7 +21,7 @@ public sealed record RegenerationRates(int IdleMilli,int IdleHeroMilli,int WalkM
 
 /// <summary>Every tick a living unit regains its state's rate times its source HealthRegenerationMultiplier (heroes 2.25),
 /// never above its maximum health; nothing while the One Ring is on (its OnActivate action disables regeneration),
-/// inside a Mill or Foundry, or dead. Adapters: the rates read as HP per second (the base constant is in Rings.exe),
+/// inside a Mill or Foundry, or dead. In a tower a unit heals at its idle rate (Rings.exe 0x435dc8 runs the same step for whoever is inside). Adapters: the rates read as HP per second (the base constant is in Rings.exe),
 /// the mapping of simulation states to animation states, and whole milli-HP per tick. A held place of power adds its
 /// bonus to the rate (Ancient Fountain +1 HP/s, build-54).</summary>
 public sealed partial class SimWorld
@@ -32,7 +32,7 @@ public sealed partial class SimWorld
         if (rates == RegenerationRates.None) return;
         foreach (var unit in ActiveUnits)
         {
-            if (unit.Health <= 0 || unit.InsideSite >= 0 || unit.RingActive) continue;
+            if (unit.Health <= 0 || unit.InsideSite >= 0 && !unit.Garrisoned || unit.RingActive) continue;
             long most = (long)unit.MaxHealth*1000;
             if (unit.HealthMilli >= most) continue;
             // A place of power's bonus adds to the state's rate (the source modifier "increases the HP/second health regen rate").

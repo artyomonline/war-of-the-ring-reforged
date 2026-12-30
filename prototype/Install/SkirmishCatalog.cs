@@ -27,11 +27,16 @@ public static class SkirmishCatalog
     public static readonly string[] CombatDemoUnits = ["UNIT_G_HERO_ARAGORN", "UNIT_G_ELF_KNIGHT", "UNIT_E_URUK_HAI", "UNIT_G_ELVEN_ARCHER"];
     /// <summary>combat_rules.RANGED_UNITS: units with a missile weapon; their exported models get centred pivots.</summary>
     public static readonly string[] RangedUnits = ["UNIT_G_ELVEN_ARCHER", "UNIT_G_DWARVEN_AXETHROWER", "UNIT_G_ELVEN_LIGHTBRINGER", "UNIT_G_HERO_LEGOLAS",
-        "UNIT_G_GIANT_ENT", "UNIT_E_ORC_BOWMAN", "UNIT_E_URUK_HAI", "UNIT_E_TROLL_STONEHURLER", "UNIT_E_HERO_QAMARA"];
+        "UNIT_G_GIANT_ENT", "UNIT_E_ORC_BOWMAN", "UNIT_E_URUK_HAI", "UNIT_E_TROLL_STONEHURLER", "UNIT_E_HERO_QAMARA", "UNIT_G_ROHAN_ARCHER", "UNIT_G_HERO_FARAMIR", "UNIT_G_HERO_AELFRIC"];
     /// <summary>skirmish_production.RALLY_BANNER: the rally point's flag.</summary>
     public const string RallyBanner = "MODEL_G_GATHER_POINT";
+    /// <summary>Mac fork: units only the campaign fields.</summary>
+    public static readonly string[] CampaignUnits = ["UNIT_G_DWARVEN_WORKER", "UNIT_E_ORC_CAPTAIN", "UNIT_G_ROHAN_ARCHER", "UNIT_E_HERO_CAMEL", "UNIT_G_HERO_GANDALF_WHITE", "UNIT_HORSE",
+        "UNIT_BATTERING_RAM", "UNIT_E_ORC_BOMBER", "UNIT_G_HERO_ERKENBRAND", "UNIT_G_HERO_THEODEN",
+        "UNIT_G_ELVEN_WORKER", "UNIT_E_DGD_TROLL_BOSS", "UNIT_G_HERO_BOROMIR", "UNIT_G_HERO_FARAMIR", "UNIT_G_HERO_MERRY", "UNIT_G_HERO_PIPPIN", "UNIT_G_HERO_SAMWISE",
+        "UNIT_G_HERO_AELFRIC", "UNIT_G_HERO_THEODRED", "UNIT_E_CORRUPTED_SOUL"];
     /// <summary>prepare_prototype.SKIRMISH_ROSTER: every unit the content pack exports, the Fate giants included.</summary>
-    public static readonly string[] Roster = [.. CombatDemoUnits.Concat(SkirmishUnits).Concat(["UNIT_G_GIANT_ENT", "UNIT_E_HERO_BALROG"]).Distinct()];
+    public static readonly string[] Roster = [.. CombatDemoUnits.Concat(SkirmishUnits).Concat(["UNIT_G_GIANT_ENT", "UNIT_E_HERO_BALROG"]).Concat(CampaignUnits).Distinct()];
 
     public static readonly string[] GoodBuildings = [
         "BUILDING_G_TOWN_CENTER_LEVEL_1", "BUILDING_G_FOOD_STRUCTURE", "BUILDING_G_BLACKSMITH",
@@ -48,8 +53,10 @@ public static class SkirmishCatalog
         "BUILDING_E_TOWN_CENTER_LEVEL_3", "BUILDING_E_TROLL_BARRACKS", "BUILDING_E_HOSPITAL",
         "BUILDING_E_TOWN_CENTER_LEVEL_4",
         "BUILDING_E_TOWN_CENTER_LEVEL_5"];
+    /// <summary>Mac fork: buildings only the campaign has.</summary>
+    public static readonly string[] CampaignBuildings = ["BUILDING_U_GIANT_CATAPULT", "BUILDING_U_ORC_DWELLING"];
     /// <summary>skirmish_map.SKIRMISH_BUILDINGS, in its order (Good tiers 1-5, then Evil tiers 1-5).</summary>
-    public static readonly string[] SkirmishBuildings = [.. GoodBuildings, .. EvilBuildings];
+    public static readonly string[] SkirmishBuildings = [.. GoodBuildings, .. EvilBuildings, .. CampaignBuildings];
     private static readonly HashSet<string> SkirmishBuildingSet = [.. SkirmishBuildings];
     public static bool IsSkirmishBuilding(string? name) => name != null && SkirmishBuildingSet.Contains(name);
 

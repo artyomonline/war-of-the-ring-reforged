@@ -91,9 +91,15 @@ public sealed partial class PackCombat
         ["UNIT_G_HERO_GIMLI"] = new() { [10] = "Siege Aura", [27] = "Sunder", [45] = "Capture" },
         ["UNIT_G_HERO_LEGOLAS"] = new() { [0] = "Trueshot", [6] = "Elven Speed", [19] = "Guardian Wind" },
         ["UNIT_G_HERO_GANDALF"] = new() { [15] = "Blinding Light", [40] = "Negate Ability", [42] = "Flame Shield", [43] = "Rain of Fire" },
+        // Mac fork: the heroes only the campaign has.
+        ["UNIT_G_HERO_GANDALF_WHITE"] = new() { [15] = "Blinding Light", [40] = "Negate Ability", [42] = "Flame Shield", [43] = "Rain of Fire" },
+        ["UNIT_G_HERO_FARAMIR"] = new() { [0] = "Trueshot" }, ["UNIT_G_HERO_AELFRIC"] = new() { [0] = "Trueshot" },
+        ["UNIT_G_HERO_BOROMIR"] = new() { [3] = "Horn of Gondor" }, ["UNIT_G_HERO_THEODEN"] = new() { [3] = "Horn of Rohan" }, ["UNIT_G_HERO_THEODRED"] = new() { [3] = "Horn of Rohan" },
+        ["UNIT_G_HERO_ERKENBRAND"] = new() { [59] = "Might of the Rohirrim" },
         ["UNIT_G_ELVEN_LIGHTBRINGER"] = new() { [24] = "Protection" },
     };
-    private static readonly string[] EvilHeroes = ["UNIT_E_HERO_GOLLUM", "UNIT_E_HERO_NAZGUL_KING", "UNIT_E_HERO_QAMARA", "UNIT_E_HERO_GRISHNAKH", "UNIT_E_HERO_SARUMAN"];
+    public static readonly List<string> Uncastable = [];
+    private static readonly string[] EvilHeroes = ["UNIT_E_HERO_GOLLUM", "UNIT_E_HERO_NAZGUL_KING", "UNIT_E_HERO_QAMARA", "UNIT_E_HERO_GRISHNAKH", "UNIT_E_HERO_SARUMAN", "UNIT_E_HERO_CAMEL", "UNIT_E_ORC_BOMBER", "UNIT_E_DGD_TROLL_BOSS"];
 
     private static JsonArray BySlot(IEnumerable<JsonObject> abilities) => new([.. abilities.OrderBy(a => Int(a["Slot"])).Select(a => (JsonNode?)a)]);
 
@@ -218,7 +224,9 @@ public sealed partial class PackCombat
                     break;
                 }
                 default:
-                    definition = HeroSkill(gear,model,skeleton,names[gear.Id]);
+                    // Some of the campaign's heroes are given a spell their model has no casting for: then they cannot cast it.
+                    if (gear.Id is 3 or 59 or 0 && name != "UNIT_G_HERO_LEGOLAS") { try { definition = HeroSkill(gear,model,skeleton,names[gear.Id]); } catch (InvalidOperationException) { Uncastable.Add(name+" "+names[gear.Id]); continue; } }
+                    else definition = HeroSkill(gear,model,skeleton,names[gear.Id]);
                     break;
             }
             definition["Purchasable"] = B(gear,"IsPurchasable");
@@ -230,12 +238,12 @@ public sealed partial class PackCombat
 
     // ---- hero_skills.export ---------------------------------------------------------------------------------
 
-    private static readonly Dictionary<int,int> SkillKinds = new() { [27] = 27, [45] = 28, [0] = 29, [6] = 30, [15] = 31, [40] = 32, [42] = 33, [43] = 34 };
+    private static readonly Dictionary<int,int> SkillKinds = new() { [27] = 27, [45] = 28, [0] = 29, [6] = 30, [15] = 31, [40] = 32, [42] = 33, [43] = 34, [3] = 58, [59] = 59 };
 
     private JsonObject HeroSkill(LqrRecord gear,Dictionary<string,object?> model,LskSkeleton skeleton,string name)
     {
         var spell = ById(T("Spells"),I(gear,"SpellType"));
-        var target = ById(T("SpellValidTargets"),I(spell,"ValidTargetType"));
+        var target = T("SpellValidTargets").Get(I(spell,"ValidTargetType")) ?? ById(T("SpellValidTargets"),2); // The horn names none: enemies about it.
         var actions = Graph(spell);
         List<LqrRecord> Of(string suffix) => Typed(actions,suffix);
         var ability = new JsonObject
@@ -274,6 +282,19 @@ public sealed partial class PackCombat
                 ability["Description"] = $"Dazes enemies within {G(Int(ability["AreaRadiusMm"])/1000.0)} m for {G(duration/20.0)} seconds.";
                 break;
             }
+            case 3:
+            {
+                var damage = Of("_APPLY_DAMAGE")[0]; var knock = Of("_APPLY_KNOCKBACK")[0];
+                ability["AreaRadiusMm"] = Round(F(damage,"OccuranceRadius")*1000); ability["HealMilli"] = Times(damage,"DamageAmount",1000);
+                ability["KnockbackSpeedMm"] = Times(knock,"KnockbackForce",1000); ability["KnockbackAngle"] = Round(F(knock,"KnockbackAngle"));
+                ability["Description"] = $"Hurts every enemy within {G(Int(ability["AreaRadiusMm"])/1000.0)} m for {G(Int(ability["HealMilli"])/1000.0)} and throws it back.";
+                break;
+            }
+            case 59:
+                ability["BonusScale"] = Ppm(F(Of("_APPLY_DAMAGE_MULTIPLIER")[0],"Float_01")); ability["DurationTicks"] = Ceil20(F(Of("_START_TIMER")[0],"Float_01"));
+                ability["BonusTargets"] = IntArray(Enumerable.Range(1,4).Select(i => I(target,$"SpecificUnitType{i}")).Where(u => u >= 0));
+                ability["Description"] = "The riders of Rohan within 10 m strike 20% harder for 15 seconds.";
+                break;
             case 45:
                 ability["CaptureBuildings"] = Strings(Enumerable.Range(1,3).Select(i => ById(T("Buildings"),I(target,$"SpecificBuildingType{i}")).Name));
                 ability["Description"] = "Approaches and captures an enemy Watchtower or Ballista Tower.";
@@ -560,6 +581,8 @@ public sealed partial class PackCombat
         ["UNIT_E_HERO_NAZGUL_KING"] = new() { [8] = "Aura of Terror", [29] = "Shadow Walk", [36] = "Shadow Bind" },
         ["UNIT_E_HERO_QAMARA"] = new() { [39] = "Mystic Blades", [35] = "Poison Trap", [21] = "Blood Mark" },
         ["UNIT_E_HERO_GRISHNAKH"] = new() { [13] = "Speed of the Wolf", [34] = "Satchel Charge", [5] = "Torch" },
+        ["UNIT_E_HERO_CAMEL"] = new() { [8] = "Aura of Terror", [29] = "Shadow Walk", [58] = "Shadow Bind" },
+        ["UNIT_E_ORC_BOMBER"] = new() { [13] = "Speed of the Wolf", [34] = "Satchel Charge", [5] = "Torch" }, ["UNIT_E_DGD_TROLL_BOSS"] = new() { [2] = "Troll Fury" },
         ["UNIT_E_HERO_SARUMAN"] = new() { [46] = "Prison of Ice", [30] = "Invisible Force", [47] = "Pestilence", [18] = "Twisting Influence" },
     };
     private static readonly Dictionary<int,string> EvilGearDescriptions = new()
@@ -624,6 +647,7 @@ public sealed partial class PackCombat
             };
             var source = ability["Source"]!.AsObject();
             void Set(params (string Key,JsonNode? Value)[] values) { foreach (var (key,value) in values) ability[key] = value; }
+            if (gear.Id != 8 && unit.Name is "UNIT_E_HERO_CAMEL" or "UNIT_E_ORC_BOMBER" or "UNIT_E_DGD_TROLL_BOSS") { try { if (Of("_PLAY_ANIMATION").Count > 0) Cast(); } catch (InvalidOperationException) { Uncastable.Add(unit.Name+" "+ability["Name"]); continue; } }
             switch (gear.Id)
             {
                 case 13:
@@ -635,6 +659,12 @@ public sealed partial class PackCombat
                     var child = ById(T("Spells"),I(Of("_SPAWN_CHILD_SPELL")[0],"SpellType"));
                     var armor = InGraph(child,"_SET_ARMOR");
                     Set(("Kind",35),("Passive",true),("ArmorReductionMilli",Round(-F(armor,"Float_01")*1000)),("RangeMm",Round(F(target!,"MaxSpecifiedRange")*1000)));
+                    break;
+                }
+                case 2:
+                {
+                    var damage = Of("_APPLY_DAMAGE")[0]; Set(("Kind",55),("Passive",false)); Update(ability,Cast());
+                    Set(("RangeMm",5000),("AreaRadiusMm",Round(F(damage,"OccuranceRadius")*1000)),("HealMilli",Times(damage,"DamageAmount",1000)),("Description","Strikes every enemy within 5 m for 100 damage."));
                     break;
                 }
                 case 46:
@@ -674,7 +704,7 @@ public sealed partial class PackCombat
                     Update(ability,Cast());
                     Set(("Description","Bends the will of an enemy unit within 10 m (not a hero, a Giant Ent or a Balrog): it joins your army."));
                     break;
-                case 36:
+                case 36 or 58:
                 {
                     var child = ById(T("Spells"),I(Of("_SPAWN_CHILD_SPELL")[0],"SpellType"));
                     var morph = InGraph(child,"_APPLY_MORPH");

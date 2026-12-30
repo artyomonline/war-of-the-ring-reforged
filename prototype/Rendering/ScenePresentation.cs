@@ -19,7 +19,7 @@ public sealed class ScenePresentation
     {
         using var document = new GltfDocument();
         using var state = new GltfState();
-        var error = document.AppendFromFile(path, state);
+        var error = document.AppendFromFile(path, state, Whole(name));
         if (error != Error.Ok) throw new InvalidOperationException($"Cannot load {name}: {error}");
         return Finish(document, state, name, teamColor);
     }
@@ -29,10 +29,14 @@ public sealed class ScenePresentation
     {
         using var document = new GltfDocument();
         using var state = new GltfState();
-        var error = document.AppendFromBuffer(glb, "", state);
+        var error = document.AppendFromBuffer(glb, "", state, Whole(name));
         if (error != Error.Ok) throw new InvalidOperationException($"Cannot load {name}: {error}");
         return Finish(document, state, name, teamColor);
     }
+
+    /// <summary>Mac fork: Godot packs a mesh's points into 16 bits of each surface's own box, so where two paints of a map's ground meet the same point lands
+    /// millimetres apart and black hairlines show between them: a map keeps its points whole (IMPORT_FORCE_DISABLE_MESH_COMPRESSION).</summary>
+    private static uint Whole(string name) => name == "map/scene.glb" ? 64u : 0u;
 
     private Node3D Finish(GltfDocument document, GltfState state, string name, Color? teamColor)
     {
@@ -96,15 +100,16 @@ public sealed class ScenePresentation
         var copies = new Dictionary<ulong, ShaderMaterial>();
         var ground = map ? scene.GetChildren().OfType<Node3D>().Where(n => n.Name == "Terrain" || n.Name.ToString().StartsWith("DECAL_"))
             .SelectMany(Descendants).OfType<MeshInstance3D>().ToHashSet() : [];
+        var decals = map ? scene.GetChildren().OfType<Node3D>().Where(n => n.Name == "Terrain" || n.Name.ToString().StartsWith("DECAL_")).SelectMany(n => Descendants(n).Prepend(n)).OfType<MeshInstance3D>().ToHashSet() : [];
         foreach (var mesh in Descendants(scene).OfType<MeshInstance3D>())
             if (mesh.Mesh is ArrayMesh array)
                 for (int surface = 0; surface < array.GetSurfaceCount(); surface++)
                     if (array.SurfaceGetMaterial(surface) is BaseMaterial3D { ShadingMode: not BaseMaterial3D.ShadingModeEnum.Unshaded } material)
                     {
                         bool clouds = ground.Contains(mesh) && CloudMap != null, cloth = cloths.Contains(mesh);
-                        ulong key = material.GetInstanceId() * 4 + (clouds ? 1UL : 0) + (cloth ? 2UL : 0);
+                        ulong key = material.GetInstanceId() * 8 + (clouds ? 1UL : 0) + (cloth ? 2UL : 0) + (decals.Contains(mesh) ? 4UL : 0);
                         if (!copies.TryGetValue(key, out var copy))
-                            copies[key] = copy = ClassicLighting.Convert(material, clouds ? CloudMap : null, cloth);
+                            copies[key] = copy = ClassicLighting.Convert(material, clouds ? CloudMap : null, cloth, decals.Contains(mesh));
                         array.SurfaceSetMaterial(surface, copy);
                     }
         return copies.Count;

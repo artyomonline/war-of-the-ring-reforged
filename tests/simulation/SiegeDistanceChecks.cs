@@ -52,7 +52,7 @@ static class SiegeDistanceChecks
             group.Step(); maxSearches=Math.Max(maxSearches,group.CombatSearchesLastStep);
             foreach(var unit in group.Units.Where(u=>u.Moving)) movedIds.Add(unit.Id);
             foreach(var a in group.Units) foreach(var b in group.Units.Where(u=>u.Id>a.Id))
-                if(SimWorld.BodiesOverlap(a,b)) throw new Exception("distant siege bodies overlap");
+                if(group.BodiesOverlap(a,b)) throw new Exception("distant siege bodies overlap");
         }
         check(movedIds.Count==24 && group.ConstructionSites[Hall].Health<100000,
             "a group forced attack on an own building starts at long range and reaches it");

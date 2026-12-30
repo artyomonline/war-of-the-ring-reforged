@@ -68,7 +68,7 @@ public partial class Main
                 _smokeFoodSite = world.Resources.Values.Where(r => r.Kind == ResourceKind.Food).MinBy(r => SimWorld.DistanceSquared(r.X,r.Z,world.Units[0].X,world.Units[0].Z))!.Id;
                 _smokeFoundrySite = world.Resources.Values.Where(r => r.Kind == ResourceKind.Ore).MinBy(r => SimWorld.DistanceSquared(r.X,r.Z,world.Units[0].X,world.Units[0].Z))!.Id;
                 var food = world.Resources[_smokeFoodSite]; _focus = PositionOf(food.X,food.Z); UpdateCamera(); break;
-            case 4: Click(_commands.BuildButton.GetGlobalRect().GetCenter()); break;
+            case 4: break;
             case 6:
                 _constructionChecks["worker_construction_icons"] = _commands.ConstructionButton(ResourceKind.Food).Visible
                     && _commands.ConstructionButton(ResourceKind.Food).Icon != null && _commands.ConstructionButton(ResourceKind.Ore).Icon != null;
@@ -80,14 +80,14 @@ public partial class Main
                 _constructionChecks["valid_placement_preview"] = _constructionTargeting && _constructionPreview is {Visible: true} && _previewValid;
                 Focus(_smokeFoundrySite); Pointer(_smokeFoundrySite); break;
             case 10:
-                _constructionChecks["invalid_placement_red"] = !_previewValid && _previewMaterial?.AlbedoColor.R > .9f;
+                _constructionChecks["invalid_placement_red"] = !_previewValid && _constructionPreview is { Visible: false };
                 Click(Point(_smokeFoundrySite));
                 _constructionChecks["invalid_click_preserves_bank"] = _constructionTargeting && world.Economies[0].Ore == 325 && !world.Commands.Any(c => c.Kind == OrderKind.Build);
                 Focus(_smokeFoodSite);
                 Click(Point(_smokeFoodSite)); break;
             case 12:
-                _constructionChecks["foundation_waits_for_a_worker"] = world.ConstructionSites[_smokeFoodSite].Team == -1 && world.Economies[0].Ore == 325
-                    && world.Units.Where(u => u.Team == 0).All(u => u.Order == OrderKind.Build && u.OrderTarget == _smokeFoodSite) && _foundationGhosts.Count == 1;
+                _constructionChecks["foundation_laid_at_the_order"] = world.ConstructionSites[_smokeFoodSite].Team == 0 && world.Economies[0].Ore < 325
+                    && world.Units.Where(u => u.Team == 0).All(u => u.Order == OrderKind.Build && u.OrderTarget == _smokeFoodSite) && _foundationGhosts.Count == 0;
                 break;
             case 13: Hold(world.ConstructionSites[_smokeFoodSite].Team < 0); break;
             case 14:
@@ -98,7 +98,7 @@ public partial class Main
                 Click(StructureSmokePoint(world.ConstructionSites[_smokeFoodSite].Obstacle)); break;
             case 16: Click(_commands.CancelConstructionButton.GetGlobalRect().GetCenter()); break;
             case 17: PushKey(Key.Key1); break;
-            case 18: Click(_commands.BuildButton.GetGlobalRect().GetCenter()); break;
+            case 18: break;
             case 20:
                 _constructionChecks["cancel_refund_and_obstacle_removal"] = world.Economies[0].OreMilli == 312500
                     && world.ConstructionSites[_smokeFoodSite].Team == -1 && !world.Navigation.IsObstacleActive(world.ConstructionSites[_smokeFoodSite].Obstacle)
@@ -142,7 +142,7 @@ public partial class Main
                 _constructionChecks["mill_workers_deliver_food"] = world.Economies[0].Food > 115 && _commands.ResourceReadout == $"4/10 {world.Economies[0].Food} {world.Economies[0].Ore}";
                 PushKey(Key.S);
                 var ore = world.Resources[_smokeFoundrySite]; _focus = PositionOf(ore.X,ore.Z); UpdateCamera(); break;
-            case 1201: Click(_commands.BuildButton.GetGlobalRect().GetCenter()); break;
+            case 1201: break;
             case 1202:
                 Click(_commands.ConstructionButton(ResourceKind.Ore).GetGlobalRect().GetCenter());
                 _constructionChecks["foundry_button_arms_targeting"] = _constructionTargeting && _constructionBuilding == world.ConstructionRules[ResourceKind.Ore].Name; break;

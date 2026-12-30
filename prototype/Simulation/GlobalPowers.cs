@@ -71,10 +71,15 @@ public sealed partial class SimWorld
     public bool HeroLostToLegacy(int team,string type) => Units.Any(u => u.Team == team && u.Definition.Name == type
         && u.HeroicLegacy != null && u.Health <= 0);
 
+    /// <summary>Powers a mission keeps from the player, and how many times faster it lets everyone build.</summary>
+    public HashSet<int> BarredPowers { get; } = [];
+    public double BuildHaste { get; set; } = 1;
+
     public bool CanUseGlobalPower(int team,int slot,out string reason)
     {
         reason = "Unknown global ability";
         if (team < 0 || GlobalPower(slot,team) is not {} power || !Economies.TryGetValue(team,out var bank) || DefeatedTeams.Contains(team)) return false;
+        if (team == 0 && Mission != null && BarredPowers.Contains(power.Id)) { reason = "Not available yet"; return false; }
         // A cache exported before build-164 lists the Obelisk without its object: it still loads, but cannot be cast.
         if (power.Kind == GlobalPowerKind.Obelisk && (power.ObjectHealth == 0 || power.DegenerationPpm == 0 || power.DurationTicks == 0))
         { reason = "This cache predates the Obelisk; rebuild it"; return false; }
@@ -112,7 +117,7 @@ public sealed partial class SimWorld
         && DistanceSquared(s.X,s.Z,x,z) <= (long)(s.RadiusMm+2000)*(s.RadiusMm+2000) && Navigation.ObstacleCoversGroundBody(s.Obstacle,x,z));
 
     public void EnqueueGlobalPower(int team,int slot,int node = -1,int? x = null,int? z = null,int target = -1)
-        => Commands.Add(new(Tick,_sequence++,team,[],node,target,OrderKind.UseGlobalPower,AbilitySlot:slot,TargetX:x,TargetZ:z));
+        => Submit(new(Tick,_sequence,team,[],node,target,OrderKind.UseGlobalPower,AbilitySlot:slot,TargetX:x,TargetZ:z));
 
     private void UseGlobalPower(SimCommand command)
     {
@@ -148,7 +153,7 @@ public sealed partial class SimWorld
                     unit.HealthMilli = Math.Min((long)unit.MaxHealth*1000,unit.HealthMilli+power.HealMilli);
                     for (int slot = 0; slot < unit.AbilityReadyAt.Length; slot++) unit.AbilityReadyAt[slot] = Math.Min(unit.AbilityReadyAt[slot],Tick);
                 }
-                if (power.Kind == GlobalPowerKind.MurderOfCrows && unit.Team != command.Team)
+                if (power.Kind == GlobalPowerKind.MurderOfCrows && Enemies(unit.Team,command.Team))
                 { unit.CrowsPower = power; unit.CrowsUntil = Tick+power.DurationTicks; }
             }
         }
@@ -157,7 +162,7 @@ public sealed partial class SimWorld
             foreach (var unit in NearUnits(x,z,power.RadiusMm).Where(u => u.Present && u.Team >= 0
                          && DistanceSquared(x,z,u.X,u.Z) <= (long)power.RadiusMm*power.RadiusMm).OrderBy(u => u.Id))
             {
-                if (power.Kind == GlobalPowerKind.Blind && unit.Team != command.Team && (unit.Immunities & StatusProtection.Blind) == 0)
+                if (power.Kind == GlobalPowerKind.Blind && Enemies(unit.Team,command.Team) && (unit.Immunities & StatusProtection.Blind) == 0)
                 { unit.BlindPower = power; unit.BlindUntil = Tick+power.DurationTicks; CancelStrike(unit); }
                 if (power.Kind == GlobalPowerKind.BlessedWind && unit.Team == command.Team && unit.Definition.IsRanged)
                 { unit.BlessedWindPower = power; unit.BlessedWindUntil = Tick+power.DurationTicks; }
@@ -166,6 +171,7 @@ public sealed partial class SimWorld
         Economies[command.Team].Fate -= power.FateCost;
         GlobalReadyAt[(command.Team,power.Id)] = Tick+power.RechargeTicks;
         if (power.DurationTicks > 0) GlobalAreas.Add(new(command.Team,power,x,y,z,Tick,Tick+power.DurationTicks,summon));
+        Record(command.Team).FatePowersCast++;
         GlobalPowerEvents.Add(new(Tick,command.Team,power.Id,x,y,z,command.Target));
     }
 
@@ -194,7 +200,7 @@ public sealed partial class SimWorld
             foreach (var aura in carrier.EnabledAbilities.Where(a => a.Kind == AbilityKind.TerrorAura))
             {
                 any = true;
-                foreach (var enemy in NearUnits(carrier.X,carrier.Z,aura.RangeMm).Where(u => u.Present && u.Team >= 0 && u.Team != carrier.Team
+                foreach (var enemy in NearUnits(carrier.X,carrier.Z,aura.RangeMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,carrier.Team)
                              && SeparationSquared(carrier,u) <= (long)aura.RangeMm*aura.RangeMm))
                     enemy.TerrorArmorMilli = Math.Max(enemy.TerrorArmorMilli,aura.ArmorReductionMilli);
             }
@@ -246,13 +252,13 @@ public sealed partial class SimWorld
         // with no weapon damage, armor mitigation, Fate or hero XP from this spell.
         var damage = new SortedDictionary<int,int>();
         foreach (var area in GlobalAreas.Where(a => a.Power.Kind == GlobalPowerKind.Brambles && a.Until > Tick))
-            foreach (var unit in NearUnits(area.X,area.Z,area.Power.RadiusMm).Where(u => u.Present && u.Moving && u.Team >= 0 && u.Team != area.Team
+            foreach (var unit in NearUnits(area.X,area.Z,area.Power.RadiusMm).Where(u => u.Present && u.Moving && u.Team >= 0 && Enemies(u.Team,area.Team)
                          && DistanceSquared(area.X,area.Z,u.X,u.Z) <= (long)area.Power.RadiusMm*area.Power.RadiusMm))
                 damage[unit.Id] = Math.Max(damage.GetValueOrDefault(unit.Id),area.Power.DpsMilli/TicksPerSecond);
         foreach (var (id,rate) in damage) ApplyHit(null,Units[id],-1,0,rate,Tick,spell:true);
         // Summon Bog: enemy units inside the marsh move and attack at its timescale for as long as they stand in it.
         foreach (var area in GlobalAreas.Where(a => a.Power.Kind == GlobalPowerKind.Marshlands && a.Until > Tick))
-            foreach (var unit in NearUnits(area.X,area.Z,area.Power.RadiusMm).Where(u => u.Present && u.Team >= 0 && u.Team != area.Team
+            foreach (var unit in NearUnits(area.X,area.Z,area.Power.RadiusMm).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,area.Team)
                          && DistanceSquared(area.X,area.Z,u.X,u.Z) <= (long)area.Power.RadiusMm*area.Power.RadiusMm))
             {
                 unit.WillowUntil = Math.Max(unit.WillowUntil,Tick+2);

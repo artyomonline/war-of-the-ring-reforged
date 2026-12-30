@@ -98,7 +98,7 @@ public partial class Main
         var point = feet+Vector3.Up*height*(missile ? .5f : .6f)-away*Math.Min(.3f,radius*.5f);
         bool left = away.Dot(_camera.GlobalBasis.X) < 0;
         // Build-131 (Reforged option): wounded units bleed more often, harder hits throw more blood.
-        bool scaled = _settings.IsOn(BloodIntensity.Option),bled = false;
+        bool scaled = _settings.ScaledBlood,bled = false;
         bool bleeds = !scaled || BloodIntensity.Bleeds(victim.HealthMilli,(long)victim.MaxHealth*1000,victim.Id,_world.Tick,attacker?.Id ?? -1,hit);
         if (source.Blood is int blood && bleeds && BloodAllowed(blood)
             && _blood.Play(blood,point,feet,away,left,now,amountScale: scaled ? BloodIntensity.AmountScale(damageMilli) : 1))

@@ -172,8 +172,8 @@ static class IdleBuildingChecks
             foreach(var a in group.Units) foreach(var b in group.Units.Where(u=>u.Id>a.Id))
             {
                 var p=MovementPlayback.Sample(a.Movement,.5); var q=MovementPlayback.Sample(b.Movement,.5);
-                safe&=!SimWorld.BodiesOverlap(a,b)
-                    && (p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)>=Math.Pow(SimWorld.BodySeparation(a,b),2)-4;
+                safe&=!group.BodiesOverlap(a,b)
+                    && (p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)>=Math.Pow(group.BodySeparation(a,b),2)-4;
             }
         }
         check(participants.Count>=8 && bounded && searches<=SimWorld.CombatSearchesPerTick,

@@ -22,7 +22,7 @@ public partial class Main
         overlay.Waypoints.AddRange(_hud.Waypoints.Select(w => (w.From*stretch,w.To*stretch,w.Color)));
         overlay.WaypointMarks.AddRange(_hud.WaypointMarks.Select(m => m*stretch));
         root.AddChild(new DebugToggle { Visible = _hud.Visible }); root.AddChild(new BuildOverlay { Visible = _hud.Visible,Line = 1 });
-        var hud = new CommandPanel { ManageCursor = false,BuildMenuOpen = _buildMenu,PlayerTeam = PlayerTeam,SightTeam = ViewTeam,HazeTeams = HazeTeams }; root.AddChild(hud); hud.TeamColors = _teamColors; hud.LoadArtwork(_cacheFiles.Content,_world!,EvilTeam(PlayerTeam));
+        var hud = new CommandPanel { ManageCursor = false,PlayerTeam = PlayerTeam,SightTeam = ViewTeam,HazeTeams = HazeTeams }; root.AddChild(hud); hud.TeamColors = _teamColors; hud.LoadArtwork(_cacheFiles.Content,_world!,EvilTeam(PlayerTeam));
         hud.Visible = _hud.Visible;
         var heroes = new HeroBar { Visible = _hud.Visible }; root.AddChild(heroes); heroes.LoadArtwork(hud);
         var (summon,life) = FriendlySummon(); heroes.Refresh(FriendlyHeroes(),hud.Art,hud.EffectiveScale,summon,life);
@@ -31,7 +31,7 @@ public partial class Main
         if (_skirmish) ApplySkirmishHud(hud);
         hud.RefreshSandboxTabs(_sandboxMap);
         var selected = _world!.Units.Where(u => _selected.Contains(u.Id) && u.Health > 0).ToList();
-        hud.Refresh(selected,UnitName,_orders.Pending,_paused,Enumerable.Range(0,10).Select(slot => _controlGroups.Recall(slot,LivingFriendly)).ToArray(),
+        SyncBuildPanel(hud); hud.Refresh(selected,UnitName,_orders.Pending,_paused,Enumerable.Range(0,10).Select(slot => _controlGroups.Recall(slot,LivingFriendly)).ToArray(),
             _world.Units.Count(u => u.Team == PlayerTeam && u.Health > 0),VisibleEnemies(),_world.IsWalking(PlayerTeam),_world.Tick,_pendingAbilitySlot,HasIdleWorker());
         if (_observing)
         {
@@ -42,10 +42,10 @@ public partial class Main
         }
         if (_skirmish)
         {
-            hud.RefreshConstruction(_world,selected,_constructionTargeting,_constructionBuilding,PageChoices(),SelectedStructureDetails(),BuildPage);
+            hud.RefreshConstruction(_world,selected,_constructionTargeting,_constructionBuilding,PageChoices(),SelectedStructureDetails());
             hud.RefreshStructure(SelectedStructureDetails());
             hud.RefreshProduction(_world,SelectedProducer(),SelectedOwnSite(),UpgradePortrait(),
-                SelectedOwnSite()?.Research is { } research ? _techniquePortraits.GetValueOrDefault(research) : null);
+                name => _techniquePortraits.GetValueOrDefault(name));
             hud.RefreshResearch(_world,SelectedOwnSite(),name => _techniquePortraits.GetValueOrDefault(name));
         }
         hud.RefreshFatePage("",_pendingGlobalPower,mirrorOpen: _commands.GlobalAbilitiesOpen);

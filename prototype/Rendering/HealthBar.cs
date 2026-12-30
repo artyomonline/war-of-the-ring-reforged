@@ -9,6 +9,8 @@ namespace Reforged.Rendering;
 /// allocating its own, and Godot is told only about changes.</summary>
 public sealed partial class HealthBar : Node3D
 {
+    /// <summary>The render layer of the bars alone, so a mission scene can leave them out.</summary>
+    public const uint BarLayer = 1u<<18;
     private readonly MeshInstance3D _fill;
     private readonly float _inner;
     private readonly float _height;
@@ -58,7 +60,7 @@ public sealed partial class HealthBar : Node3D
     private static MeshInstance3D Panel(QuadMesh mesh,Color color,int priority) => new()
     {
         Mesh = mesh,
-        CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,Layers = BarLayer,
         MaterialOverride = Material(color,priority),
     };
 
@@ -75,11 +77,14 @@ public sealed partial class HealthBar : Node3D
     /// <summary>Hides the bar until the next Refresh shows it (a building in fog, a placement ghost).</summary>
     public void Conceal() { Visible = false; _shown = false; }
 
+    /// <summary>Mac fork: shown at full health too (a building under the pointer, a progress bar).</summary>
+    public bool Forced { get; set; }
+
     /// <summary>Hidden at full health or once destroyed; construction health also shows its progress.</summary>
     public void Refresh(int health,int maxHealth)
     {
         int filled = maxHealth <= 0 ? 0 : (int)Math.Clamp(health*1000L/maxHealth,0,1000);
-        bool shown = health > 0 && health < maxHealth;
+        bool shown = health > 0 && (health < maxHealth || Forced);
         if (shown != _shown) { Visible = shown; _shown = shown; }
         if (!shown || filled == _filled) return;
         _filled = filled;

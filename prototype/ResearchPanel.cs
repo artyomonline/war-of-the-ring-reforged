@@ -29,6 +29,8 @@ public partial class CommandPanel
         {
             var button = _researchButtons[slot];
             button.Visible = offered.TryGetValue(slot,out var technique) || unsimulated.ContainsKey(slot);
+            if ((technique?.Name ?? unsimulated.GetValueOrDefault(slot)?.Name) is { } named && world.NeverLearned(PlayerTeam,named)) button.Visible = false;
+            if (!button.Visible) continue;
             if (technique == null && unsimulated.GetValueOrDefault(slot) is { } idle)
             {
                 // Build-58: source research the simulation cannot carry out yet stays in its grid slot, disabled.

@@ -121,10 +121,10 @@ static class ArmyScaleChecks
             if (tick%10!=0) continue;
             foreach (var a in world.Units) foreach (var b in world.Units.Where(u=>u.Id>a.Id))
             {
-                if (SimWorld.BodiesOverlap(a,b)) throw new Exception("mixed-army bodies overlap");
+                if (world.BodiesOverlap(a,b)) throw new Exception("mixed-army bodies overlap");
                 var p=Reforged.Presentation.MovementPlayback.Sample(a.Movement,.5);
                 var q=Reforged.Presentation.MovementPlayback.Sample(b.Movement,.5);
-                if ((p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)<Math.Pow(SimWorld.BodySeparation(a,b),2)-4)
+                if ((p.X-q.X)*(p.X-q.X)+(p.Z-q.Z)*(p.Z-q.Z)<Math.Pow(world.BodySeparation(a,b),2)-4)
                     throw new Exception("mixed-army bodies cross between simulation ticks");
             }
         }

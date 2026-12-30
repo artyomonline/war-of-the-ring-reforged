@@ -11,7 +11,7 @@ namespace Reforged.Rendering;
 /// so Godot is only told about a piece that changes.</summary>
 public sealed class UnitAppearance
 {
-    private readonly AppearanceTable _table;
+    private readonly AppearanceTable _table; private readonly MeshFrames? _frames;
     private readonly Dictionary<int,MeshInstance3D> _meshes = [];
     /// <summary>Distinct meshes the table writes, which of them each write goes to, and what each shows now.</summary>
     private readonly MeshInstance3D[] _targets;
@@ -45,7 +45,7 @@ public sealed class UnitAppearance
 
     public UnitAppearance(Node3D root,AppearanceTable table)
     {
-        _table = table;
+        _table = table; _frames = MeshFrames.Of(root);
         foreach (var mesh in ScenePresentation.Descendants(root).OfType<MeshInstance3D>())
         {
             string name = mesh.Name.ToString();
@@ -67,6 +67,7 @@ public sealed class UnitAppearance
 
     public void Apply(string clip,double time,string? state = null)
     {
+        _frames?.Set(clip,state);
         if (_evaluated && _table.DistinctWrites && WeaponBlood == _evaluatedBlood && time >= _validFrom && time < _validUntil
             && state == _evaluatedState && clip == _evaluatedClip) return;
         var (weaponBlood,from,until) = _table.Evaluate(clip,time,state,WeaponBlood,_visible);

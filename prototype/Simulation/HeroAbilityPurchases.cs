@@ -12,7 +12,7 @@ public sealed partial class SimWorld
     private readonly Dictionary<(int Team,string Type),HeroGearRecord> _heroGearRecords = [];
 
     public void EnqueueAbilityPurchase(int team,int unit,int slot)
-        => Commands.Add(new(Tick,_sequence++,team,[unit],-1,Kind:OrderKind.PurchaseAbility,AbilitySlot:slot));
+        => Submit(new(Tick,_sequence,team,[unit],-1,Kind:OrderKind.PurchaseAbility,AbilitySlot:slot));
 
     public bool CanPurchaseAbility(int team,int unit,int slot,out string reason)
     {
@@ -21,6 +21,7 @@ public sealed partial class SimWorld
         { reason = "Select a living friendly hero"; return false; }
         if (hero.Ability(slot) is not { Purchasable:true } ability)
         { reason = "This ability does not require purchase"; return false; }
+        if (Mission?.DisabledGear.Contains(ability.Id) == true) { reason = "Not available in this mission"; return false; }
         if (hero.AbilityPurchased(ability)) { reason = "Ability already unlocked"; return false; }
         if (!Economies.TryGetValue(team,out var bank) || bank.Fate < ability.PurchaseFateCost)
         { reason = $"Requires {ability.PurchaseFateCost} Fate"; return false; }

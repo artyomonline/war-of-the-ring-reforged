@@ -5,6 +5,10 @@ using System.Text.Json;
 
 public partial class Main
 {
+    /// <summary>--cards: the spell seeks its target among the cards instead of on the field.</summary>
+    private Node3D? HealNode => _spellNodes.Where(n => n.Target == _abilitySmokeTarget).Select(n => n.Node).FirstOrDefault();
+    private static readonly bool Cards = OS.GetCmdlineUserArgs().Contains("--cards");
+    private Vector2 CardPoint(int id) => _commands.PortraitButton(id).GetGlobalRect().GetCenter();
     private bool _abilitySmoke;
     private readonly Dictionary<string,bool> _abilityChecks = [];
     private int _abilitySmokeTarget, _abilityCommandCount, _abilityPausedTick;
@@ -78,10 +82,10 @@ public partial class Main
                 PushKey(Key.W); PushKey(Key.E); PushKey(Key.R); break;
             case 10:
                 _abilityChecks["passive_and_empty_keys_no_orders"] = world.Commands.Count == _abilityCommandCount && _orders.Pending == null;
-                PushKey(Key.Q); break;
+                if (Cards) _selected.Add(_abilitySmokeTarget); PushKey(Key.Q); break;
             case 12:
                 _abilityChecks["q_arms_heal"] = _orders.Pending == OrderKind.UseAbility && _commands.AbilityButton(0).ButtonPressed;
-                HoverAbilityPoint(HeroPoint(_abilitySmokeTarget)); break;
+                HoverAbilityPoint(Cards ? CardPoint(_abilitySmokeTarget) : HeroPoint(_abilitySmokeTarget)); break;
             case 13:
                 _abilityChecks["injured_ally_healing_cursor"] = _commands.DisplayedCursorName == "cursor_g_greater_kingsfoil";
                 HoverAbilityPoint(HeroPoint(world.Units.First(u => u.Team == 1 && VisibleHeroPoint(u.Id) != null).Id)); break;
@@ -90,11 +94,11 @@ public partial class Main
                 ClickEnemy(); break;
             case 15:
                 _abilityChecks["enemy_target_rejected"] = _orders.Pending == OrderKind.UseAbility && world.Commands.Count == _abilityCommandCount;
-                Click(HeroPoint(0)); break;
+                Click(Cards ? _heroBar.PortraitCentre(0) : HeroPoint(0)); break;
             case 18:
                 _abilityChecks["full_health_target_rejected"] = _orders.Pending == OrderKind.UseAbility && world.Commands.Count == _abilityCommandCount;
                 _abilityChecks["full_health_invalid_cursor"] = _commands.DisplayedCursorName == "cursor_g_negative";
-                Click(HeroPoint(_abilitySmokeTarget)); break;
+                if (Cards) _abilityChecks["hero_portrait_kept_selection"] = _selected.Contains(_abilitySmokeTarget) && _selected.Contains(0); Click(Cards ? CardPoint(_abilitySmokeTarget) : HeroPoint(_abilitySmokeTarget)); break;
             case 22:
                 _abilityChecks["targeted_cast_recorded"] = world.Commands.Last().Kind == OrderKind.UseAbility
                     && world.Commands.Last().Target == _abilitySmokeTarget && world.Commands.Last().AbilitySlot == 0 && _orders.Pending == null;
@@ -111,18 +115,17 @@ public partial class Main
                 _abilityChecks["hold_waits_for_cast_animation"] = hero.Casting && hero.Order == OrderKind.UseAbility
                     && hero.HeldOrder?.Kind == OrderKind.HoldGround; break;
             case 37:
-                _abilityChecks["source_heal_applied"] = world.Units[_abilitySmokeTarget].Health == 310 && _healLabels.Count > 0;
-                _abilityChecks["original_healing_sprite_layers_visible"] = _healingLayers.Length == 5 && _healingEffects.Count == 1
-                    && _healingEffects[0].VisibleSprites > 0;
+                _abilityChecks["source_heal_applied"] = world.Units[_abilitySmokeTarget].Health == 310;
+                _abilityChecks["original_healing_sprite_layers_visible"] = _healingEffects.Count == 1 ? _healingLayers.Length == 5 && _healingEffects[0].VisibleSprites > 0 : HealNode is { Visible: true };
                 _abilityChecks["original_heal_sound_loaded"] = _abilitySounds.Count > 0;
-                _abilityChecks["cooldown_displayed"] = _commands.AbilityButton(0).Disabled && _commands.AbilityLabel(0).EndsWith(GameText.T("tip.seconds_short"))
+                _abilityChecks["cooldown_displayed"] = _commands.AbilityButton(0).Disabled && _commands.AbilityLabel(0) == ""
                     && _commands.AbilityOverlay(0) == null;
                 _abilityCommandCount = world.Commands.Count; PushKey(Key.Q); Click(_commands.AbilityButton(0).GetGlobalRect().GetCenter()); break;
             case 38: PushKey(Key.Space); break;
             case 39:
-                _healingPausedTime = _healingTime; _healingPausedAlpha = _healingEffects[0].PeakAlpha; break;
+                _healingPausedTime = _healingTime; _healingPausedAlpha = _healingEffects.Count > 0 ? _healingEffects[0].PeakAlpha : (float)_spellNodes[^1].Left; break;
             case 40:
-                _abilityChecks["healing_visual_freezes_when_paused"] = _healingTime == _healingPausedTime && _healingEffects[0].PeakAlpha == _healingPausedAlpha;
+                _abilityChecks["healing_visual_freezes_when_paused"] = _healingTime == _healingPausedTime && (_healingEffects.Count > 0 ? _healingEffects[0].PeakAlpha : (float)_spellNodes[^1].Left) == _healingPausedAlpha;
                 PushKey(Key.Space); break;
             case 41:
                 _abilityChecks["cooldown_prevents_input_recast"] = world.Commands.Count == _abilityCommandCount && _orders.Pending == null;
@@ -141,12 +144,12 @@ public partial class Main
             case 53:
                 _abilityChecks["nonhero_cannot_cast"] = world.Commands.Count == _abilityCommandCount && _orders.Pending == null;
                 PushKey(Key.Key1); break;
-            case 56: Click(_commands.PortraitButton(0).GetGlobalRect().GetCenter()); break;
+            case 56: Click(_commands.PortraitButton(0).GetGlobalRect().GetCenter()); _abilityChecks["portrait_click_keeps_the_squad"] = _selected.Count > 1; _selected.Clear(); _selected.Add(0); break;
             case 61:
-                _abilityChecks["healing_visual_follows_target"] = _healingEffects.Count == 1
-                    && _healingEffects[0].Root.Position.DistanceTo(_views[_abilitySmokeTarget].Root.Position) < .001f;
+                _abilityChecks["healing_visual_follows_target"] = (_healingEffects.Count == 1 ? _healingEffects[0].Root : HealNode) is { } shownHeal
+                    && shownHeal.Position.DistanceTo(_views[_abilitySmokeTarget].Root.Position) < .001f;
                 if (_capture != "") _ = CaptureFrame(false); break;
-            case 120: _abilityChecks["healing_visual_expires"] = _healingEffects.Count == 0; break;
+            case 120: _abilityChecks["healing_visual_expires"] = _healingEffects.Count == 0; break; // the file's own effect lasts eight seconds
             case 380:
                 _abilityCooldownSnapshot = new {world.Tick,selected = _selected.ToArray(),hero.Casting,ready_at = hero.AbilityReadyAt[0],
                     button_disabled = _commands.AbilityButton(0).Disabled,label = _commands.AbilityLabel(0),hotkey = _commands.AbilityHotkey(0).Text};

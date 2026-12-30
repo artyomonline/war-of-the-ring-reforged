@@ -144,7 +144,7 @@ public static class EconomyChecks
         mill.Step();
         check(inside.Present && inside.CargoMilli == 10000 && inside.CargoKind == ResourceKind.Food && inside.ReturningCargo
             && mill.Resources[8].RemainingMilli == 20000,"after two seconds the worker comes out carrying a full food load");
-        check(inside.Node != blocker.Node && !SimWorld.BodiesOverlap(inside,blocker),"a worker leaving a building steps to the nearest free cell");
+        check(inside.Node != blocker.Node && !world.BodiesOverlap(inside,blocker),"a worker leaving a building steps to the nearest free cell");
         mill.Step();
         check(waiting.InsideSite == 8,"the waiting worker enters once the building is free");
         Until(mill,() => mill.Economies[0].Food > 115);

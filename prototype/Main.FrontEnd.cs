@@ -8,7 +8,7 @@ using Reforged.Presentation;
 /// Menu in a match returns here; the result's Setup button returns to the setup screen the match came from.</summary>
 public partial class Main
 {
-    public enum FrontEndScreen { MainMenu,SkirmishSetup,SandboxSetup }
+    public enum FrontEndScreen { MainMenu,SkirmishSetup,SandboxSetup,NetGames,NetLobby }
     /// <summary>The screen the next reload opens instead of a match: Exit to Main Menu, or Setup after a match.</summary>
     private static FrontEndScreen? _nextScreen;
     /// <summary>Whether the main menu has been shown this session; a setup screen's Back then returns to it.</summary>
@@ -54,7 +54,10 @@ public partial class Main
         _audio.HookControls(_frontEndSettings);
         // Above the screens, as in a match: the build, date and frame rate.
         var overlay = new CanvasLayer { Layer = 40 }; AddChild(overlay); overlay.AddChild(new BuildOverlay());
+        if (NetSmoke) Callable.From(RunNetSmoke).CallDeferred();
         if (screen == FrontEndScreen.MainMenu) _ = OpenMainMenu();
+        else if (screen == FrontEndScreen.NetGames) OpenNetGames();
+        else if (screen == FrontEndScreen.NetLobby) OpenNetLobby();
         else ShowSetupScreen(screen == FrontEndScreen.SandboxSetup ? SetupScreen.SetupKind.Sandbox : SetupScreen.SetupKind.Skirmish);
     }
 
@@ -76,12 +79,16 @@ public partial class Main
             _mainMenu = new MainMenu(); _frontEndLayer!.AddChild(_mainMenu);
             _frontEndLayer.MoveChild(_mainMenu,0);
             _audio.HookControls(_mainMenu);
+            _mainMenu.CampaignChosen += () => OpenCampaign(false); _mainMenu.EvilChosen += () => OpenCampaign(true);
             _mainMenu.SkirmishChosen += () => OpenSetupFromMenu(SetupScreen.SetupKind.Skirmish);
+            _mainMenu.MultiplayerChosen += OpenNetGames;
             _mainMenu.SandboxChosen += () => OpenSetupFromMenu(SetupScreen.SetupKind.Sandbox);
+            _mainMenu.LoadChosen += () => { _mainMenu.Hide(); ShowSaves(_frontEndLayer!,() => _mainMenu.Show()); };
             _mainMenu.SettingsChosen += () => { _mainMenu.Hide(); _frontEndSettings!.OpenSettings(FrontEndArt.Shared.Art,_settings,_commands.ScalePercent); };
             _mainMenu.ExitChosen += () => _ = FinishCombatAudio(0);
         }
         _mainMenu.Show(); _mainMenu.FadeIn();
+        if (_campaignNext is { } side) { _campaignNext = null; OpenCampaign(side); if (_reportContinued) { for (int i = 0; i < 40; i++) await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame); GetViewport().GetTexture().GetImage().SavePng(ProofFolder.Path+"/continued.png"); GD.Print($"REPORT continued to the campaign map {_campaignScreen != null} dark {side}"); GetTree().Quit(0); } }
         if (Launcher.SmokeRunning) Launcher.FinishSmoke(_mainMenu.Visible && _menuScene != null);
     }
 
@@ -96,6 +103,7 @@ public partial class Main
     /// <summary>Exit to Main Menu from a match.</summary>
     private void ReturnToMainMenu()
     {
+        if (NetMatch) { _lockstep?.Stop(); _lockstep = null; Net?.Leave(); }
         _nextScreen = FrontEndScreen.MainMenu; _chosenSetup = null;
         _ = ReloadWithAudio();
     }

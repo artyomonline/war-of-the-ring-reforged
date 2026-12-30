@@ -51,7 +51,7 @@ public sealed partial class SimWorld
     public int AiPlaceGuardSize => (AiPlaceParty.MinSize+1)/2;
 
     /// <summary>Stranded (AiFoodStranded) with nothing but workers in training and a soldier or hero to fight with.</summary>
-    private bool AiLastStandDue(AiPlayer ai) => AiFoodStranded(ai)
+    private bool AiLastStandDue(AiPlayer ai) => Mission == null && AiFoodStranded(ai)
         && !Producers.Values.Any(p => p.Team == ai.Team && p.Queue.Any(q => !Workers.ContainsKey(q.Unit)))
         && ActiveUnits.Any(u => u.Team == ai.Team && u.Present && (IsAiSoldier(u) || u.Definition.Hero));
 
@@ -84,7 +84,7 @@ public sealed partial class SimWorld
         ai.Recovering.Clear(); ai.RecoveringHeroes.Clear(); ai.WoundedRolls.Clear(); ai.HeroRetreats.Clear();
         ai.Scout = ai.ScoutCell = -1; ai.Intruder = -1;
         int[] joining = [.. mine.Where(u => !u.Definition.Hero && !ai.Party.Contains(u.Id) && !AiTrapped(u)).Select(u => u.Id)];
-        bool marching = ai.Party.Count > 0 && ConstructionSites.TryGetValue(ai.PartyTarget,out var target) && target.Health > 0 && target.Team != ai.Team;
+        bool marching = ai.Party.Count > 0 && ConstructionSites.TryGetValue(ai.PartyTarget,out var target) && target.Health > 0 && Enemies(target.Team,ai.Team);
         ai.Party.AddRange(joining);
         ai.AllIn = ai.Party.Count > 0;
         if (marching && joining.Length > 0) AiOrder(ai,joining,OrderKind.AttackMove,AiLegCell(ai,ConstructionSites[ai.PartyTarget]));
@@ -177,7 +177,7 @@ public sealed partial class SimWorld
         var guards = post.Units.Select(id => Units[id]).ToArray();
         AiOrder(ai,guards.Where(u => ai.Unreachable.ContainsKey(u.Target) || u.Order == OrderKind.Attack && ai.Unreachable.ContainsKey(u.OrderTarget)).Select(u => u.Id),OrderKind.Stop);
         long reach = place.RadiusMm+AiPlaceGuardReachMm;
-        var enemies = NearUnits(place.X,place.Z,(int)reach).Where(u => u.Present && u.Team >= 0 && u.Team != ai.Team && CanSeeUnit(ai.Team,u)
+        var enemies = NearUnits(place.X,place.Z,(int)reach).Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,ai.Team) && CanSeeUnit(ai.Team,u)
                 && !ai.Unreachable.ContainsKey(u.Id) && DistanceSquared(u.X,u.Z,place.X,place.Z) <= reach*reach)
             .OrderBy(u => IsAiWorker(u) ? 1 : 0).ThenBy(u => DistanceSquared(u.X,u.Z,place.X,place.Z)).ThenBy(u => u.Id).ToArray();
         if (AiStalled(ai,post.Seen,enemies) != null) { AiAttackSpread(ai,guards,enemies,post.Seen); return; }

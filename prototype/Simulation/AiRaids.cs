@@ -26,7 +26,7 @@ public sealed partial class SimWorld
         if (ai.Raid.Count == 0)
         {
             ai.RaidCell = ai.RaidSite = -1;
-            if (threatened || !AiAssaultEngaged(ai) || Tick < ai.Profile.RaidFromTicks || Tick < ai.NextRaidTick) return home;
+            if (threatened || ai.AttacksHeld || !AiAssaultEngaged(ai) || Tick < ai.Profile.RaidFromTicks || Tick < ai.NextRaidTick) return home;
             int size = AiRaidSize(ai);
             var ready = home.Where(u => AiIdle(u) && !AiTrapped(u) && !ai.Recovering.Contains(u.Id)).OrderBy(u => u.Id).Take(size).ToArray();
             if (ready.Length < size || !AiPickRaid(ai,ready,bx,bz)) return home;
@@ -47,7 +47,7 @@ public sealed partial class SimWorld
             return home;
         }
         // On the spot: the workers first, each free raider at the nearest one, then the building.
-        var workers = ActiveUnits.Where(u => u.Present && u.Team != ai.Team && u.Team >= 0 && IsAiWorker(u) && CanSeeUnit(ai.Team,u)
+        var workers = ActiveUnits.Where(u => u.Present && Enemies(u.Team,ai.Team) && u.Team >= 0 && IsAiWorker(u) && CanSeeUnit(ai.Team,u)
             && DistanceSquared(u.X,u.Z,tx,tz) <= (long)AiRaidReachMm*AiRaidReachMm).ToArray();
         var free = raid.Where(u => u.Target < 0).ToArray();
         if (workers.Length > 0)
@@ -59,7 +59,7 @@ public sealed partial class SimWorld
             }
             return home;
         }
-        if (ConstructionSites.TryGetValue(ai.RaidSite,out var site) && site.Team >= 0 && site.Team != ai.Team && site.Health > 0)
+        if (ConstructionSites.TryGetValue(ai.RaidSite,out var site) && site.Team >= 0 && Enemies(site.Team,ai.Team) && site.Health > 0)
         {
             AiOrder(ai,free.Select(u => u.Id),OrderKind.AttackStructure,target: site.Id);
             return home;
@@ -98,7 +98,7 @@ public sealed partial class SimWorld
         }
         foreach (var (x,z) in points)
             foreach (var enemy in NearUnits(x,z,radius))
-                if (enemy.Present && enemy.Team != ai.Team && enemy.Team >= 0 && !IsAiWorker(enemy) && enemy.Definition.DpsMilli > 0
+                if (enemy.Present && Enemies(enemy.Team,ai.Team) && enemy.Team >= 0 && !IsAiWorker(enemy) && enemy.Definition.DpsMilli > 0
                     && DistanceSquared(enemy.X,enemy.Z,x,z) <= (long)radius*radius) seen.Add(enemy.Id);
         return seen.Count;
     }
@@ -118,7 +118,7 @@ public sealed partial class SimWorld
         {
             var (x,z) = SitePosition(site); points.Add((x,z,site.Id));
         }
-        var mined = ActiveUnits.Where(u => u.Present && u.Team >= 0 && u.Team != ai.Team && u.Order == OrderKind.Gather && CanSeeUnit(ai.Team,u)).Select(u => u.OrderTarget).ToHashSet();
+        var mined = ActiveUnits.Where(u => u.Present && u.Team >= 0 && Enemies(u.Team,ai.Team) && u.Order == OrderKind.Gather && CanSeeUnit(ai.Team,u)).Select(u => u.OrderTarget).ToHashSet();
         foreach (var pile in Resources.Values.Where(r => mined.Contains(r.Id) && (!ConstructionSites.TryGetValue(r.Id,out var claim) || claim.Team < 0)))
             points.Add((pile.X,pile.Z,-1));
         var ranked = new List<(long Score,int X,int Z,int Site)>();

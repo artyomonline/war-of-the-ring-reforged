@@ -132,6 +132,15 @@ public static class PackRules
         var variables = db["WorldVariables"].Records[0];
         var producers = new JsonObject();
         var rules = new JsonObject();
+        JsonObject Costs(LqrRecord source,List<string> required) => new()
+        {
+            ["display_name"] = S(source,"Name"), ["food_cost"] = V(source,"FoodCost"), ["ore_cost"] = V(source,"OreCost"),
+            ["fate_cost"] = V(source,"PowerCost"), ["population"] = V(source,"PopulationCost"),
+            ["duration_ticks"] = FloorDiv(I(source,"UnitTrainingTime")+49,50), ["unique"] = B(source,"IsUnique"),
+            ["unique_group"] = V(source,"UniqueGroup"), ["prerequisites"] = Strings(required),
+        };
+        // Units no building trains until a mission's script says so.
+        foreach (string unit in SkirmishCatalog.CampaignUnits.Where(roster.Contains)) rules[unit] = Costs(Named(units,unit),[]);
         foreach (string name in SkirmishCatalog.SkirmishBuildings)
         {
             var record = Named(buildings,name);
@@ -147,13 +156,7 @@ public static class PackRules
                 string? reason = missing.Count > 0 ? "requires "+string.Join(", ",missing) : roster.Contains(unit) ? null : "model and rules not exported";
                 if (reason != null) { unavailable[unit] = reason; continue; }
                 produced.Add(unit);
-                rules[unit] = new JsonObject
-                {
-                    ["display_name"] = S(source,"Name"), ["food_cost"] = V(source,"FoodCost"), ["ore_cost"] = V(source,"OreCost"),
-                    ["fate_cost"] = V(source,"PowerCost"), ["population"] = V(source,"PopulationCost"),
-                    ["duration_ticks"] = FloorDiv(I(source,"UnitTrainingTime")+49,50), ["unique"] = B(source,"IsUnique"),
-                    ["unique_group"] = V(source,"UniqueGroup"), ["prerequisites"] = Strings(required),
-                };
+                rules[unit] = Costs(source,required);
             }
             producers[name] = new JsonObject { ["units"] = produced, ["unavailable"] = unavailable };
         }

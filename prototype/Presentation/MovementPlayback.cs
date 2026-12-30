@@ -25,6 +25,7 @@ public static class MovementPlayback
             var next = samples[i];
             if (elapsed <= next.Elapsed)
             {
+                if (next.Elapsed <= previous.Elapsed) return new(next.X,next.Y,next.Z,next.Terrain);
                 double t = (elapsed-previous.Elapsed)/(next.Elapsed-previous.Elapsed);
                 return new(previous.X+(next.X-previous.X)*t,previous.Y+(next.Y-previous.Y)*t,
                     previous.Z+(next.Z-previous.Z)*t,next.Terrain);

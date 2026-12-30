@@ -18,7 +18,7 @@ public sealed record UnitDefinition(int Id,string Name,string DisplayName,int Ma
     int KnockbackTicks = 0,string GetUpClip = "",int GetUpTicks = 0,
     bool CriticallyKillable = false,bool CriticalWeapon = false,bool CriticalMeleeWeapon = false,
     int SplashRadiusMm = 0,int SplashDpsMilli = 0,int FirePpmPerSecond = 0,bool CanGarrison = false,
-    bool SplashFallsOff = false,int WeaponFatePpm = 1_000_000)
+    bool SplashFallsOff = false,int WeaponFatePpm = 1_000_000,int TurnDegrees = 0)
 {
     // Build-173: CanGarrison is the unit's source CanEnterWatchtower, the flag Rings.exe's garrison test reads.
     // Build-171: SplashRadiusMm / SplashDpsMilli are the main weapon's source AreaOfEffectRange / AreaOfEffectDamage (a rate
@@ -73,9 +73,9 @@ public sealed record UnitDefinition(int Id,string Name,string DisplayName,int Ma
         : HitDamageAtRate(rate,IsRanged && attack.Melee);
 
     /// <summary>Build-95: one source punch every 1.5 s; also adapts existing content packs.</summary>
-    public UnitDefinition WithWorkerCombat() => Name != "UNIT_G_HUMAN_WORKER" ? this : this with {
+    public UnitDefinition WithWorkerCombat() => Name is not ("UNIT_G_HUMAN_WORKER" or "UNIT_G_DWARVEN_WORKER" or "UNIT_G_ELVEN_WORKER") ? this : this with {
         DpsMilli = 3333,DamagePerHitMilli = 5000,
-        Attacks = [new("G_Human_Worker_Attack_Melee_01",1,30,[new(18,1_000_000)])]
+        Attacks = [new(Name is "UNIT_G_DWARVEN_WORKER" or "UNIT_G_ELVEN_WORKER" ? Attacks[0].Clip : "G_Human_Worker_Attack_Melee_01",1,30,[new(18,1_000_000)])]
     };
     // A stable probe profile preserves the existing navigation/spacing fixtures.
     // Actual demo units always receive a definition from the hashed rules cache.

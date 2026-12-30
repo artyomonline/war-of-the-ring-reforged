@@ -41,24 +41,22 @@ public partial class Main
         void Pointer(Vector2 point) => GetViewport().PushInput(new InputEventMouseMotion {Position = point,GlobalPosition = point},true);
         ConstructionSite? Site(string building,int cell) => world.ConstructionSites.Values.FirstOrDefault(s => s.Building == building && world.Navigation.Cell(s.X,s.Z) == cell);
         bool Hold(bool waiting) { if (waiting) _placementHold++; return waiting; }
-        int campSlot = Array.FindIndex(_constructionChoices,c => c.Building == SmokeCamp);
         switch (_frames-_placementHold)
         {
             case 3: PushKey(Key.Key1); _focus = PositionOf(citadel.X,citadel.Z); UpdateCamera(); break;
             case 4:
-                _placementChecks["workers_show_build_button_with_commands"] = _commands.BuildButton is { Visible: true,Icon: not null } && _commands.ButtonFor(OrderKind.Attack).Visible
-                    && !_commands.ConstructionButton(SmokeCamp).Visible && !_commands.BuildBackButton.Visible;
+                _placementChecks["workers_show_build_button_with_commands"] = _commands.BuildPanel && _commands.ButtonFor(OrderKind.Attack).Visible
+                    && _commands.ConstructionButton(SmokeCamp).Visible;
                 if (_capture != "") _ = CaptureFrame(false,System.IO.Path.ChangeExtension(_capture,null)+"-workers.png");
-                Press(_commands.BuildButton.GetGlobalRect().GetCenter()); break;
-            case 5: Release(_commands.BuildButton.GetGlobalRect().GetCenter()); break;
+                break;
+            case 5: break;
             case 6:
                 _placementCells = VisiblePlacementCells(SmokeCamp,SmokeBarracks,SmokeCamp);
-                _placementChecks["build_page_replaces_unit_commands"] = _buildMenu && !_commands.BuildButton.Visible && _commands.BuildBackButton.Visible
-                    && !_commands.ButtonFor(OrderKind.Attack).Visible && !_commands.ButtonFor(OrderKind.Patrol).Visible;
+                _placementChecks["buildings_stand_beside_unit_commands"] = _commands.BuildPanel && _commands.ButtonFor(OrderKind.Patrol).Visible && !_commands.SingleUnitDetailsVisible;
                 // Build: the seven Tier 1 buildings in the original panel order; Tiers 2 and 3 moved to Advanced (build-58).
-                _placementChecks["basic_page_holds_tier1_in_original_order"] = _constructionChoices.Length == 13 && PageChoices() is { Length: 7 } basic
+                _placementChecks["basic_page_holds_tier1_in_original_order"] = _constructionChoices.Length == 13 && PageChoices() is { Length: 13 } basic
                     && basic.All(c => _commands.ConstructionButton(c.Building) is { Visible: true,Icon: not null })
-                    && !_commands.CancelConstructionButton.Visible && basic[3].Building == "BUILDING_G_TOWER" && !_commands.AdvancedBuildButton.Visible;
+                    && !_commands.CancelConstructionButton.Visible && basic[3].Building == "BUILDING_G_TOWER";
                 _placementChecks["unaffordable_citadel_disabled"] = _commands.ConstructionButton("BUILDING_G_TOWN_CENTER_LEVEL_1") is { Disabled: true } citadelButton
                     && citadelButton.TooltipText.Contains("Insufficient resources") && !_commands.ConstructionButton(SmokeCamp).Disabled;
                 Press(_commands.ConstructionButton(SmokeCamp).GetGlobalRect().GetCenter()); break;
@@ -67,7 +65,7 @@ public partial class Main
                 _placementChecks["open_ground_preview_green"] = _constructionTargeting && _constructionBuilding == SmokeCamp && _constructionPreview is { Visible: true } && _previewValid;
                 Pointer(_camera.UnprojectPosition(PositionOf(citadel.X,citadel.Z))); break;
             case 10:
-                _placementChecks["structure_overlap_preview_red"] = !_previewValid && _previewMaterial?.AlbedoColor.R > .9f;
+                _placementChecks["structure_overlap_preview_red"] = !_previewValid && _constructionPreview is { Visible: false };
                 Click(_camera.UnprojectPosition(PositionOf(citadel.X,citadel.Z)));
                 _placementChecks["invalid_click_keeps_targeting_and_bank"] = _constructionTargeting && world.Economies[0].Ore == 325
                     && !world.Commands.Any(c => c.Kind == OrderKind.PlaceBuilding);
@@ -76,11 +74,11 @@ public partial class Main
                 break;
             case 12: Click(PlacementPoint(_placementCells[0])); break;
             case 14:
-                _placementChecks["camp_waits_for_a_worker"] = Site(SmokeCamp,_placementCells[0]) == null && world.Economies[0].Ore == 325
+                _placementChecks["camp_laid_at_the_order"] = Site(SmokeCamp,_placementCells[0]) is { Complete: false } && world.Economies[0].Ore == 245
                     && world.Commands.Any(c => c.Kind == OrderKind.PlaceBuilding && c.Units.Length == 4) && !_constructionTargeting
-                    && world.Units.Where(u => u.Team == 0).All(u => u.Order == OrderKind.PlaceBuilding) && _foundationGhosts.Count == 1;
-                _placementChecks["placement_returns_to_unit_commands"] = !_buildMenu && _commands.BuildButton.Visible && _commands.ButtonFor(OrderKind.Attack).Visible;
-                Click(_commands.BuildButton.GetGlobalRect().GetCenter()); break;
+                    && world.Units.Where(u => u.Team == 0).All(u => u.Order == OrderKind.Build) && _foundationGhosts.Count == 0;
+                _placementChecks["placement_returns_to_unit_commands"] = _commands.BuildPanel && _commands.ButtonFor(OrderKind.Attack).Visible;
+                break;
             case 15: Click(_commands.ConstructionButton(SmokeBarracks).GetGlobalRect().GetCenter()); break;
             case 16: Click(PlacementPoint(_placementCells[1]),shift: true); break;
             case 18:
@@ -91,38 +89,28 @@ public partial class Main
                 _placementChecks["queued_placements_show_lines_and_ghosts"] = _hud.Waypoints.Count == 2 && WaypointFlagsShown == 0
                     && _foundationGhosts.Keys.Any(k => k.Building == SmokeBarracks);
                 if (_capture != "") _ = CaptureFrame(false,System.IO.Path.ChangeExtension(_capture,null)+"-waypoints.png");
-                PushGridKey(0); break; // Build-186: the Build page opens by its grid key (B is gone).
+                break;
             case 20: Click(_commands.ConstructionButton(SmokeCamp).GetGlobalRect().GetCenter()); break;
             case 22: PushKey(Key.Escape); break;
             case 24:
-                _placementChecks["escape_cancels_targeting_on_build_page"] = !_constructionTargeting && _buildMenu && _commands.BuildBackButton.Visible;
-                PushKey(Key.Escape); break;
-            case 26:
-                _placementChecks["second_escape_returns_to_unit_commands"] = !_buildMenu && _selected.Count == 4 && _commands.ButtonFor(OrderKind.Attack).Visible; break;
-            case 27: PushGridKey(0); break; // The Build button's grid key opens the page.
-            case 28:
-                _placementChecks["grid_key_opens_build_page"] = _buildMenu && _commands.BuildBackButton.Visible
-                    && _commands.BuildButton.GetChildren().OfType<Label>().Any(l => l.Text == CommandPanel.GridKeys[0].ToString());
-                PushGridKey(campSlot); break;
+                _placementChecks["escape_cancels_targeting_on_build_page"] = !_constructionTargeting && _commands.BuildPanel; break;
+            case 28: GetViewport().PushInput(new InputEventKey { Keycode = Key.C,PhysicalKeycode = Key.C,Pressed = true },true); break; // The original's letter of the Camp.
             case 29:
                 _placementChecks["grid_key_arms_the_building_in_its_slot"] = _constructionTargeting && _constructionBuilding == SmokeCamp
-                    && _commands.ConstructionButton(SmokeCamp).GetChildren().OfType<Label>().Any(l => l.Text == CommandPanel.GridKeys[campSlot].ToString());
+                    && _commands.ConstructionButton(SmokeCamp).GetChildren().OfType<Label>().Any(l => l.Text == "C");
                 PushKey(Key.Escape); break;
-            case 30: PushKey(Key.Escape); break;
-            case 31: PushGridKey(1); break; // W opens Advanced: the second row of the original worker palette (good-018).
             case 32:
-                _placementChecks["advanced_page_holds_tiers_2_and_3_in_palette_order"] = _buildMenu && PageChoices().Select(c => c.Building).SequenceEqual(
+                _placementChecks["advanced_page_holds_tiers_2_and_3_in_palette_order"] = PageChoices().Skip(7).Select(c => c.Building).SequenceEqual(
                         ["BUILDING_G_SKILLS_STRUCTURE","BUILDING_G_RANGER_BARRACKS","BUILDING_G_ARMORY","BUILDING_G_STABLES","BUILDING_G_ELF_BARRACKS","BUILDING_G_HOSPITAL"])
-                    && PageChoices().All(c => _commands.ConstructionButton(c.Building) is { Visible: true,Icon: not null,Disabled: true })
+                    && PageChoices().Skip(7).All(c => _commands.ConstructionButton(c.Building) is { Visible: true,Icon: not null,Disabled: true })
                     && _commands.ConstructionButton("BUILDING_G_SKILLS_STRUCTURE").TooltipText.Contains($"Requires {Shown("BUILDING_G_TOWN_CENTER_LEVEL_2","Citadel 2")}")
                     && _commands.ConstructionButton("BUILDING_G_HOSPITAL").TooltipText.Contains($"Requires {Shown("BUILDING_G_TOWN_CENTER_LEVEL_3","Citadel 3")}");
                 if (_capture != "") _ = CaptureFrame(false,System.IO.Path.ChangeExtension(_capture,null)+"-advanced.png");
-                PushKey(Key.Escape); break;
+                break;
             case 40:
                 if (Hold(Site(SmokeCamp,_placementCells[0]) == null)) break;
                 var camp = Site(SmokeCamp,_placementCells[0]);
-                _placementChecks["camp_laid_on_arrival_with_source_cost"] = camp is { Team: 0,Complete: false } && world.Economies[0].Ore == 245 && world.Economies[0].Food == 115
-                    && !_buildMenu && !_constructionTargeting;
+                _placementChecks["camp_laid_on_arrival_with_source_cost"] = camp is { Team: 0,Complete: false } && world.Economies[0].Ore == 245 && world.Economies[0].Food == 115 && !_constructionTargeting;
                 _placementChecks["runtime_footprint_blocks_ground"] = camp != null && world.Navigation.IsObstacleActive(camp.Obstacle)
                     && !world.Navigation.CanStand(_placementCells[0]) && _structureViews.ContainsKey(camp.Obstacle) && !_foundationGhosts.Keys.Any(k => k.Building == SmokeCamp);
                 break;
@@ -152,7 +140,7 @@ public partial class Main
                 _placementChecks["swordsman_training_pays_and_reserves"] = world.Economies[0].Food == 5 && _commands.ResourceReadout.StartsWith("6/21 ")
                     && barracksProducer.Queue.Count == 1 && _commands.TrainingVisible && barracksProducer.RallyCell >= 0;
                 PushKey(Key.Key1); _focus = PositionOf(citadel.X,citadel.Z); UpdateCamera(); break;
-            case 1506: Click(_commands.BuildButton.GetGlobalRect().GetCenter()); break;
+            case 1506: break;
             case 1507: Click(_commands.ConstructionButton(SmokeCamp).GetGlobalRect().GetCenter()); break;
             case 1509: Click(PlacementPoint(_placementCells[2])); break;
             case 1512: Hold(Site(SmokeCamp,_placementCells[2]) == null); break;
@@ -191,7 +179,7 @@ public partial class Main
                     && _commands.DisplayedAttack == "10"
                     && _commands.DisplayedAttackTip.Split('\n') is [var hitLine,_,var speedLine] && hitLine == GameText.Labeled("stat.damage_per_hit",10)
                     && speedLine == GameText.T("stat.attack_speed",GameText.T("stat.speed.very_fast"),GameText.Number(0.96m,"0.##"))
-                    && !_commands.ConstructionShown(SmokeCamp) && !_commands.BuildButton.Visible;
+                    && !_commands.ConstructionShown(SmokeCamp) && !_commands.BuildPanel;
                 if (_capture != "") _ = CaptureFrame(false,System.IO.Path.ChangeExtension(_capture,null)+"-swordsman.png");
                 break;
             case 1906:

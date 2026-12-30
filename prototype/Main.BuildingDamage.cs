@@ -7,7 +7,7 @@ public partial class Main
     private readonly Dictionary<int,int> _buildingDestructions = [];
     private readonly Dictionary<bool,HealingEffect.Layer[]> _buildingDamageLayers = [];
     private readonly List<(BuildingDamageEffect Effect,Vector3 Position,int Team,double Start)> _buildingDust = [];
-    private readonly List<(BuildingVisual View,int Team,double Start,double ClipLength,string Clip)> _buildingCollapses = [];
+    private readonly List<(BuildingVisual View,int Team,double Start,double ClipLength,string Clip,string? State)> _buildingCollapses = [];
     private double _buildingOutcomeTime;
 
     // DestroyedSites is reset at the start of each simulation tick, including during fast-forward.
@@ -30,7 +30,7 @@ public partial class Main
     private void StartBuildingCollapse(BuildingVisual view,int team,int tick)
     {
         view.Bar.Conceal(); view.Fire?.Refresh(0,tick);
-        string clip = view.Stage is >= 0 and < 3 && view.Clips[7].Length > 0 ? view.Clips[7] : view.Clips[6];
+        var (clip,state) = view.Stage is >= 0 and < 3 && view.Clips[7].Clip.Length > 0 ? view.Clips[7] : view.Clips[6];
         string? animation = BuildingAnimation(view,clip);
         double duration = 0;
         if (view.Player != null) view.Player.SpeedScale = 0;
@@ -39,9 +39,9 @@ public partial class Main
             duration = view.Player!.GetAnimation(animation).Length;
             view.Player.Play(animation); view.Player.Advance(0);
         }
-        if (clip.Length > 0) view.Appearance.Apply(clip,0);
-        StartBuildingDust(view,team,tick,true);
-        _buildingCollapses.Add((view,team,tick/(double)SimWorld.TicksPerSecond+_buildingOutcomeTime,duration,clip));
+        if (clip.Length > 0) view.Appearance.Apply(clip,0,state);
+        if (!PlaySourceDamage(view,team,3)) StartBuildingDust(view,team,tick,true);
+        _buildingCollapses.Add((view,team,tick/(double)SimWorld.TicksPerSecond+_buildingOutcomeTime,duration,clip,state));
     }
 
     private void StartBuildingDust(BuildingVisual view,int team,int tick,bool collapse)
@@ -59,7 +59,7 @@ public partial class Main
         double time = _healingTime+_buildingOutcomeTime;
         for (int i = _buildingCollapses.Count-1; i >= 0; i--)
         {
-            var (view,team,start,clipLength,clip) = _buildingCollapses[i];
+            var (view,team,start,clipLength,clip,state) = _buildingCollapses[i];
             double age = Math.Max(0,time-start);
             double end = Math.Max(2.6,clipLength+.65);
             if (age >= end)
@@ -74,7 +74,7 @@ public partial class Main
             if (clip.Length > 0)
             {
                 view.Player?.Seek(Math.Min(age,clipLength),true);
-                view.Appearance.Apply(clip,clipLength > 0 ? Math.Min(1,age/clipLength) : 0);
+                view.Appearance.Apply(clip,clipLength > 0 ? Math.Min(1,age/clipLength) : 0,state);
             }
         }
         for (int i = _buildingDust.Count-1; i >= 0; i--)

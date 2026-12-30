@@ -164,7 +164,7 @@ public static class ModelGltf
                     ["eventIndices"] = choice.GetValueOrDefault("event_indices") ?? new List<object?>(),
                 });
             }
-            states.Add(new Dictionary<string,object?> { ["id"] = state["id"], ["name"] = state["name"], ["totalWeight"] = state["total_weight"], ["choices"] = choices });
+            states.Add(new Dictionary<string,object?> { ["id"] = state["id"], ["name"] = state["name"], ["flags"] = state.GetValueOrDefault("flags"), ["totalWeight"] = state["total_weight"], ["choices"] = choices });
         }
         object? declared = res.GetValueOrDefault("default_animation_state");
         var stateDicts = states.Select(Dict).ToList();

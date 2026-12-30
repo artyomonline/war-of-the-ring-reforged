@@ -68,11 +68,8 @@ public partial class Main
             var unit=_world.Units[e.Unit];
             if (!unit.Present || !_world.CanSeeUnit(PlayerTeam,unit)) continue;
             var position=UnitPosition(unit);
-            ElvenBurst(335,unit.Id,position,e.Tick); PlayAbilitySound([412],unit.Id,position);
-            var label=new Label3D {Text=$"{GameText.T("tip.level")} {e.Level}",FontSize=40,PixelSize=.018f,Modulate=new Color("ffe098"),
-                OutlineModulate=new Color("352408"),OutlineSize=8,Billboard=BaseMaterial3D.BillboardModeEnum.Enabled,
-                NoDepthTest=true,Position=position+Vector3.Up*(unit.Definition.BodyHeightMm/1000f+.6f)};
-            AddChild(label);_healLabels.Add((label,e.Tick+40));
+            // Recordings of both sides show neither words nor a flash here: the bar empties and the level's number grows. The sound is the side's own (Clans.HeroLevelUpSound).
+            if (!_audio.Effect(unit.Definition.Name.StartsWith("UNIT_E_") ? 411 : 412,position)) PlayAbilitySound([412],unit.Id,position);
         }
     }
 }

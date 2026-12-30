@@ -48,6 +48,7 @@ public sealed partial class SimWorld
                         source:arrow.Source,sourceTeam:arrow.SourceTeam);
                 }
             }
+            else if (arrow.Target < 0) LandOnGround(arrow);
             else if (Units[arrow.Target] is { Present: true } victim)
             {
                 // Guardian Wind (build-58): a warded unit takes its share of missile damage when the missile lands.
@@ -78,9 +79,16 @@ public sealed partial class SimWorld
             ? unit.Definition.CriticalMeleeWeapon : unit.Definition.CriticalWeapon)
         : ConstructionSites.TryGetValue(source,out var tower) && DefenseWeapon(tower,attack)?.CriticalKill == true;
 
+    /// <summary>A blow out of nowhere, for tests.</summary>
+    internal void MissionStrike(SimUnit target,int damage) => ApplyHit(null,target,0,0,damage*1000L,Tick);
+
     /// <summary>A hit from a unit, or from a defending building (no unit, <paramref name="source"/> the site).</summary>
     private void ApplyHit(SimUnit? unit,SimUnit target,int attack,int hit,long damage,int startTick,int source = -1,bool spell = false,int? experiencePpm = null,int? fatePpm = null,bool splash = false)
     {
+        // The first blow on a ripe egg does no harm: the spider comes out of it (0x4370d0).
+        if (target.Snare == Snare.EggRipe && damage > 0) { Hatch(target); return; }
+        if (unit != null && unit.ScriptPower != 1) damage = (long)(damage*unit.ScriptPower);
+        if (unit != null && !spell && !OriginalDamage) damage = damage*unit.DifficultyPpm/1_000_000;
         // Build-141: a sneaking Gollum takes the spell's damage multiplier, and his first blow starts the second that ends the sneak.
         if (target.Sneaking) damage = damage*target.DamageTakenPpm/1_000_000;
         if (unit is { Sneaking: true,SneakEndTick: < 0 } && !spell && damage > 0 && unit.SneakAbility is { } sneak) unit.SneakEndTick = Tick+sneak.DelayTicks;
@@ -105,12 +113,12 @@ public sealed partial class SimWorld
         if (target.Health <= 0)
         {
             CancelAbility(target);
-            if (unit != null && damage > 0 && target.Team != unit.Team) unit.KillCount++;
+            if (unit != null && damage > 0 && Enemies(target.Team,unit.Team)) unit.KillCount++;
             // A tower's arrow credits the tower's side, while the tower stands.
             if (damage > 0) RecordDeath(unit?.Team ?? (ConstructionSites.TryGetValue(source,out var tower) ? tower.Team : -1),target);
             CancelStrike(target);
         }
         if (unit == null) RetaliateAgainstSite(target,source);
-        else if (unit.Present) Retaliate(target,unit);
+        else if (unit.Present) { Retaliate(target,unit); if (damage > 0) CallForHelp(target,unit); }
     }
 }

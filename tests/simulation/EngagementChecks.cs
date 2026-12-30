@@ -43,7 +43,7 @@ static class EngagementChecks
             world.Step();
             foreach (var hit in world.CombatEvents.Where(e => e.Kind==CombatEventKind.Hit)) hitters[world.Units[hit.Unit].Team].Add(hit.Unit);
             foreach (var a in world.Units) foreach (var b in world.Units.Where(u => u.Id > a.Id))
-                if (SimWorld.BodiesOverlap(a,b)) throw new Exception("engagement crowd overlapped");
+                if (world.BodiesOverlap(a,b)) throw new Exception("engagement crowd overlapped");
             if (tick>=400) for (int team=0;team<2;team++) active[team]+=world.Units.Count(u=>u.Team==team && u.Attacking);
         }
         check(hitters.All(h=>h.Count>=16),"nearly all eighteen units on both sides join a crowded engagement");

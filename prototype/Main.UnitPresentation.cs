@@ -1,4 +1,5 @@
 using Godot;
+using Reforged.Rendering;
 using Reforged.Simulation;
 
 /// <summary>Build-158: unit presentation does work only for what can be seen. A unit is drawn when it is visible to
@@ -77,8 +78,8 @@ public partial class Main
     /// view first gets the animation time it missed.</summary>
     private bool UpdateDrawn(SimUnit unit,UnitView view)
     {
-        bool was = view.Drawn;
-        view.WillShow = unit.InsideSite < 0 && _world!.CanSeeUnit(ViewTeam,unit) && !view.Exploded;
+        bool was = view.Drawn; SizeView(unit,view); PresentShell(unit,view);
+        view.WillShow = unit.InsideSite < 0 && !unit.Hidden && _world!.CanSeeUnit(ViewTeam,unit) && !view.Exploded;
         view.Drawn = view.WillShow && InView(view.Root.Position,unit);
         if (view.Drawn == was || view.Player == null) return view.Drawn && !was;
         if (!view.Drawn)
@@ -153,6 +154,39 @@ public partial class Main
     }
 
     /// <summary>The clip the model's data names for a state (idle, death, walk...).</summary>
+    private static void FitCocoon(Node root) { foreach (var cocoon in Descendants(root).OfType<Node3D>().Where(n => n.Name.ToString().Contains("COCOON"))) cocoon.Position += new Vector3(0,0,-1.078f); }
+    /// <summary>A script's own size for a unit, and an egg that grows.</summary>
+    private void SizeView(SimUnit unit,UnitView view)
+    {
+        // The clip of the caught ranger lies a metre off its marker, which the units' clips are freed of: the cocoon about him goes along.
+        if (unit.Snare == Snare.Web && !view.Webbed) { view.Webbed = true; FitCocoon(view.Root); }
+        if (unit.Health <= 0 && unit.InEgg) return; float wanted = unit.ShownScale(_world!.Tick); if (wanted == view.Sized) return; view.Sized = wanted;
+        if (view.Root.GetNodeOrNull<Node3D>("ModelSize") is { } body) body.Scale = Vector3.One*(unit.Definition.ModelScalePpm/1_000_000f*wanted);
+    }
+
+    /// <summary>The egg's two skins (0x4515b4): once ripe it turns within two seconds from the thick one to the thin one, through which the spider shows; and out of the
+    /// broken egg its shells fade in the last third of the clip, as the colour keys of the model's state 92 say.</summary>
+    private void PresentShell(SimUnit unit,UnitView view)
+    {
+        if (view.Shell == null)
+        {
+            if (!unit.InEgg && unit.Snare != Snare.Hatching) return;
+            view.Shell = [.. Descendants(view.Root).OfType<MeshInstance3D>().Where(m => m.Mesh != null && ClassicLighting.Source(m.GetActiveMaterial(0)) is BaseMaterial3D { ResourceName: var skin } && skin.Contains("Spider_Egg_Opaque")).Select(m => { string part = m.GetParent().Name.ToString(); return (m,!part.EndsWith("EGG_BASE"),part.Contains("HATCH") || part.EndsWith("EGG_BASE")); })];
+        }
+        if (view.Shell.Length == 0) return; double age = (_world!.Tick-unit.SnareTick+(Held ? 0 : Engine.GetPhysicsInterpolationFraction()))/SimWorld.TicksPerSecond;
+        var look = (unit.Snare switch { Snare.EggRipe => (int)Math.Clamp(age/2*12,0,12),Snare.Hatching => 12,_ => 0 },unit.Snare == Snare.Hatching ? (int)Math.Clamp((1-(age*SimWorld.TicksPerSecond/SimWorld.HatchTicks-.667)/.333)*12,0,12) : 12);
+        if (look == view.ShellLook) return; view.ShellLook = look; foreach (var (mesh,shell,fades) in view.Shell) if (IsInstanceValid(mesh)) mesh.MaterialOverride = ShellSkin(mesh,shell ? look.Item1 : 0,fades ? look.Item2 : 12);
+    }
+    private readonly Dictionary<(int Ripe,int Left),Material> _shellSkins = [];
+    private Material? ShellSkin(MeshInstance3D mesh,int ripe,int left)
+    {
+        if (ripe == 0 && left == 12) return null; if (_shellSkins.TryGetValue((ripe,left),out var known)) return known; if (ClassicLighting.Source(mesh.Mesh.SurfaceGetMaterial(0) ?? mesh.GetSurfaceOverrideMaterial(0)) is not BaseMaterial3D thick || Effects() is not { } effects || SourceDb is not { } db) return null;
+        Image? Skin(string name) => db["Textures"].Records.FirstOrDefault(r => r.Name == name) is { } record ? effects.Picture(record.Id) : null; if (Skin("TEXTURE_E_GIANT_SPIDER_EGG_OPAQUE") is not { } one || Skin("TEXTURE_E_GIANT_SPIDER_EGG_TRANSPARENT") is not { } two) return null;
+        if (two.GetSize() != one.GetSize()) two.Resize(one.GetWidth(),one.GetHeight()); byte[] a = one.GetData(),b = two.GetData(); var mixed = new byte[a.Length]; for (int i = 0; i < mixed.Length; i++) mixed[i] = (byte)((a[i]*(12-ripe)+b[i]*ripe)/12);
+        var image = Image.CreateFromData(one.GetWidth(),one.GetHeight(),false,Image.Format.Rgba8,mixed); image.GenerateMipmaps(); var paint = (BaseMaterial3D)thick.Duplicate(); paint.AlbedoTexture = ImageTexture.CreateFromImage(image); paint.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; paint.AlbedoColor = new(1,1,1,left/12f); paint.RenderPriority = 1;
+        return _shellSkins[(ripe,left)] = ClassicLighting.Convert(paint,null);
+    }
+
     private static string StateClip(UnitView view,string state)
     {
         if (!view.StateClips.TryGetValue(state,out var clip)) view.StateClips[state] = clip = view.Model.GetProperty(state).GetString();

@@ -32,7 +32,8 @@ public sealed partial class SimWorld
         if (attacker.Definition.HasMelee && MeleeReach(attacker,node,x,y,z,target)) return true;
         if (!UsesMissile(attacker,target)) return false;
         int range = AttackRange(attacker,target);
-        long distance = DistanceSquared(x,z,target.X,target.Z)+(long)(y-target.Y)*(y-target.Y);
+        // A missile's range is measured on the plane (Rings.exe 0x43e1a8): from a height it carries as far as on the level.
+        long distance = DistanceSquared(x,z,target.X,target.Z);
         if (distance > (long)range*range) return false;
         return distance >= (long)attacker.Definition.MinimumRangeMm*attacker.Definition.MinimumRangeMm
                 && Navigation.HasLineOfFire(x,y+attacker.Definition.BodyHeightMm*2/3,z,
@@ -70,7 +71,7 @@ public sealed partial class SimWorld
     // readable silhouettes and swings. Use the same spacing for reservations,
     // approach steps and strikes so a rear rank cannot fill the fighters' gaps.
     // Keep the tiny navigation fixtures' original comfort margin.
-    private static int StrikeSpacing(SimUnit a,SimUnit b) => a.Definition.BodyRadiusMm > 350 || b.Definition.BodyRadiusMm > 350
+    private int StrikeSpacing(SimUnit a,SimUnit b) => a.Definition.BodyRadiusMm > 350 || b.Definition.BodyRadiusMm > 350
         ? Math.Max(BodySeparation(a,b),(a.Definition.BodyRadiusMm+b.Definition.BodyRadiusMm)*85/100) : FightSpacing(a,b);
 
     private int PositionSpacing(SimUnit unit,SimUnit other) => other.Team == unit.Team ? StrikeSpacing(unit,other) : BodySeparation(unit,other);
@@ -88,7 +89,7 @@ public sealed partial class SimWorld
         int bound=outer+unit.Definition.BodyRadiusMm+Grid.MaxBodyRadiusMm+400;
         void Consider(SimUnit other)
         {
-            if (!_blockerSeen.Add(other.Id) || other.Id == unit.Id || !other.Present) return;
+            if (!_blockerSeen.Add(other.Id) || other.Id == unit.Id || !other.Present || _makingRoom && MakesRoom(unit,other)) return;
             int spacing = PositionSpacing(unit,other);
             bool reserves = other.Team == unit.Team && HasAttackReservation(other);
             var (ox,oz) = reserves ? Navigation.Center(other.AttackNode) : (0,0);
@@ -217,6 +218,13 @@ public sealed partial class SimWorld
             // Positions in reach first, else wait near the original target. No target changes without a route.
             var (path,waiting)=Nav(unit).FindPathToAny(start,owners.Keys,
                 candidates.Where(c => c.Waiting).Select(c => c.Node),blocked,flank ? 2*PositionSearchBudget : PositionSearchBudget,Allowed);
+            // A place at the foe is free and only friends (shooters standing in line, say) seal the way: it is planned through them.
+            if((waiting || path.Count==0) && owners.Count>0)
+            {
+                var foes=OccupiedNodes(unit.Id,ActiveUnits.Where(u=>Enemies(u.Team,unit.Team)).ToArray(),into: _positionOccupied); foes.Remove(unit.Node); foes.Remove(start);
+                var (through,still)=Nav(unit).FindPathToAny(start,owners.Keys,[],foes,PositionSearchBudget,Allowed);
+                if(through.Count>0 && !still) { path=through; waiting=false; unit.SlipUntil=Tick+2*TicksPerSecond; }
+            }
             if(flank && !waiting && path.Count>1) unit.CombatFlankTried=true;
             if (path.Count > 0)
             {
@@ -232,6 +240,8 @@ public sealed partial class SimWorld
             var path=Nav(unit).FindPath(start,candidate.Node,blocked);
             if (path.Count > 0) return (candidate.Node,path,candidate.Waiting,target.Id);
         }
+        // No way to him at all: as near as the ground lets one come, rather than standing where the order was given.
+        if (candidates.Count == 0 && !Nav(unit).IsConnected(start,target.Node) && Pursuit(unit,target) is { Path.Count: > 1 } nearer) return nearer;
         SimProfiler.Record("CombatPosition failed",SimProfiler.Start());
         return (-1,[],true,target.Id);
     }
@@ -270,7 +280,7 @@ public sealed partial class SimWorld
         foreach (var other in Grid.AlongMovement(unit.X,unit.Z,x,z,unit.Definition.BodyRadiusMm+Grid.MaxBodyRadiusMm+400,_combatStepNeighbors))
         {
             if (other.Id==unit.Id || other.Team!=unit.Team || !other.Present
-                || unit.Target<0 && other.Target<0 && !MeleeSiegeSpacing(unit)) continue;
+                || unit.Target<0 && other.Target<0 && !MeleeSiegeSpacing(unit) || Leaves(unit,other,x,z) || Tick < unit.SlipUntil && unit.Target < 0) continue;
             if (!VerticalOverlap(y,unit.Definition.BodyHeightMm,other.Y,other.Definition.BodyHeightMm)) continue;
             long current = DistanceSquared(unit.X,unit.Z,other.X,other.Z);
             long next = DistanceSquared(x,z,other.X,other.Z);
@@ -323,8 +333,10 @@ public sealed partial class SimWorld
         if (unit.Target >= 0 && (!Units[unit.Target].Present || !CanSeeUnit(unit.Team,Units[unit.Target]) || (HoldsPosition(unit)
             && !AttackReach(unit,unit.Node,unit.X,unit.Y,unit.Z,Units[unit.Target]))))
         {
-            if(!Units[unit.Target].Present) unit.CombatFlankTried=false;
+            if(!Units[unit.Target].Present) { unit.CombatFlankTried=false; if (unit.Order==OrderKind.Attack) unit.LastFoe=unit.Target; }
             bool explicitForce = unit.Order == OrderKind.ForceAttack && unit.OrderTarget >= 0;
+            // Out of sight is not out of mind: the one ordered after him goes on to where he was last seen.
+            if (unit.OrderTarget == unit.Target && unit.Order == OrderKind.Attack && Units[unit.Target].Present && !CanSeeUnit(unit.Team,Units[unit.Target]) && MarchesOn(unit.Team) && !HoldsPosition(unit)) { unit.SeekFoe = unit.Target; unit.SeekCell = Units[unit.Target].Node; unit.SeekUntil = Tick+30*TicksPerSecond; }
             if (unit.OrderTarget == unit.Target) unit.OrderTarget = -1;
             ReleaseCombat(unit); released = true;
             if (explicitForce || (unit.Order == OrderKind.Attack && unit.OrderQueue.Count > 0
@@ -338,7 +350,8 @@ public sealed partial class SimWorld
             || (unit.Order == OrderKind.Idle && (IdleGuardEnabled(unit) || AggressiveIdleTeams.Contains(unit.Team) || unit.AutoEngage))))
         {
             SimUnit? enemy;
-            using (SimProfiler.Time("ChooseOpponent")) enemy = ChooseOpponent(unit);
+            using (SimProfiler.Time("ChooseOpponent")) enemy = ChooseOpponent(unit) ?? NextOfTheFight(unit);
+            if (unit.SeekFoe >= 0 && Units[unit.SeekFoe] is { Present: true } lost && CanSeeUnit(unit.Team,lost)) { enemy = lost; unit.OrderTarget = lost.Id; unit.SeekFoe = unit.SeekCell = -1; }
             if (enemy != null)
             {
                 unit.Target = enemy.Id;
@@ -350,6 +363,8 @@ public sealed partial class SimWorld
             if (released) ResumeAttackMove(unit);
             if (AttackMoveSiege(unit)) return true;
             if (IdleGuardSiege(unit)) return true;
+            if (Bombard(unit)) return true;
+            if (SeeksLost(unit)) return false;
             if (unit.Order == OrderKind.Attack) { unit.Order = OrderKind.Idle; unit.AutoEngage = true; }
             return HoldsPosition(unit);
         }
@@ -414,6 +429,7 @@ public sealed partial class SimWorld
             RebaseCombatGround(unit);
             unit.AttackNode = -1;
             var plan = far ? Pursuit(unit,target) : CombatPosition(unit,target);
+            if (plan.Waiting && !UsesMissile(unit,target) && PressToFoe(unit,target) is { } room) { plan = room; far = false; }
             unit.Goal = plan.Node; unit.AttackNode = far ? -1 : plan.Node; unit.Path = plan.Path;
             unit.Target=plan.Target;
             unit.CombatWaiting = plan.Waiting; unit.CombatTarget = plan.Target; unit.CombatPlanTick = Tick;
@@ -421,6 +437,24 @@ public sealed partial class SimWorld
             unit.FreeMovement = plan.Path.Count > 0 && plan.Path.All(FreeGround) && unit.TransitNode < 0;
         }
         return unit.Path.Count == 0;
+    }
+
+    /// <summary>Mac fork: in a mission nobody the player sent into a fight stands beside it: a fighter whose turn at a crowded foe
+    /// does not come takes another, and one whose target fell on the way goes on to whoever fights where it fell.</summary>
+    public bool FightersCarryOn { get; set; } = true;
+    private bool KeepsFighting(SimUnit unit) => FightersCarryOn && Mission != null && !AiPlayers.ContainsKey(unit.Team) && !AggressiveIdleTeams.Contains(unit.Team);
+    private const int CarryOnMm = 14000,CarryOnFromMm = 40000;
+    private SimUnit? NextOfTheFight(SimUnit unit)
+    {
+        if (unit.Order != OrderKind.Attack || unit.OrderTarget >= 0 || unit.LastFoe < 0 || !KeepsFighting(unit) || HoldsPosition(unit)) return null;
+        var fallen = Units[unit.LastFoe]; if (DistanceSquared(unit.X,unit.Z,fallen.X,fallen.Z) > (long)CarryOnFromMm*CarryOnFromMm) return null;
+        SimUnit? best = null; long near = long.MaxValue;
+        foreach (var foe in NearUnits(fallen.X,fallen.Z,CarryOnMm))
+        {
+            if (!foe.Present || foe.Concealed || !Enemies(foe.Team,unit.Team) || !CanSeeUnit(unit.Team,foe) || Rules.Pair(unit.Definition.Id,foe.Definition.Id).Invincible || !Nav(unit).IsConnected(PlanningNode(unit),foe.Node)) continue;
+            long far = SeparationSquared(unit,foe); if (far < near || far == near && foe.Id < best!.Id) { near = far; best = foe; }
+        }
+        return best;
     }
 
     private readonly List<SimUnit> _combatStepNeighbors = [];

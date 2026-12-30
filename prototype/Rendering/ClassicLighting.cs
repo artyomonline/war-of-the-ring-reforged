@@ -65,7 +65,7 @@ public static class ClassicLighting
     private static readonly Dictionary<string,Shader> Shaders = [];
     private static readonly (string Name,RenderingServer.GlobalShaderParameterType Type)[] Globals = [
         ("classic_ambient",RenderingServer.GlobalShaderParameterType.Vec3),("classic_sun",RenderingServer.GlobalShaderParameterType.Vec3),
-        ("classic_clouds",RenderingServer.GlobalShaderParameterType.Float),("classic_cloud_velocity",RenderingServer.GlobalShaderParameterType.Vec2)];
+        ("classic_tone",RenderingServer.GlobalShaderParameterType.Vec3),("classic_painted",RenderingServer.GlobalShaderParameterType.Bool),("classic_bright",RenderingServer.GlobalShaderParameterType.Bool),("classic_clouds",RenderingServer.GlobalShaderParameterType.Float),("classic_cloud_velocity",RenderingServer.GlobalShaderParameterType.Vec2)];
 
     /// <summary>Shader globals must exist before the first classic shader compiles.</summary>
     public static void EnsureGlobals()
@@ -75,7 +75,7 @@ public static class ClassicLighting
         _globals = true;
         foreach (var (name,type) in Globals)
             RenderingServer.GlobalShaderParameterAdd(name,type,type == RenderingServer.GlobalShaderParameterType.Vec2 ? Vector2.Zero
-                : type == RenderingServer.GlobalShaderParameterType.Float ? 0f : Vector3.Zero);
+                : type == RenderingServer.GlobalShaderParameterType.Bool ? false : type == RenderingServer.GlobalShaderParameterType.Float ? 0f : Vector3.Zero);
     }
 
     private static bool _globals;
@@ -85,8 +85,19 @@ public static class ClassicLighting
         EnsureGlobals();
         RenderingServer.GlobalShaderParameterSet("classic_ambient",new Vector3(lighting.Ambient.R,lighting.Ambient.G,lighting.Ambient.B));
         RenderingServer.GlobalShaderParameterSet("classic_sun",new Vector3(lighting.Sun.R,lighting.Sun.G,lighting.Sun.B));
+        Tone(Vector3.One); RenderingServer.GlobalShaderParameterSet("classic_painted",false); RenderingServer.GlobalShaderParameterSet("classic_bright",false);
         RenderingServer.GlobalShaderParameterSet("classic_clouds",lighting.Clouds && lighting.CloudTexture != null ? 1f : 0f);
         RenderingServer.GlobalShaderParameterSet("classic_cloud_velocity",lighting.CloudVelocity);
+    }
+
+    /// <summary>Mac fork: what the lit colour is multiplied by, in gamma space.</summary>
+    public static void Tone(Vector3 tone) => RenderingServer.GlobalShaderParameterSet("classic_tone",tone);
+    /// <summary>Mac fork: a mission's ground. Recordings of the original show it at twice its lit colour times the cloud texel, unclamped before that.
+    /// In Mirkwood (the Dol Guldur maps) they show it darker: there its painted colour scales the ambient light too and the clouds only shade;
+    /// maps without clouds (Helm's Deep, Lothlorien, Cirith Gorgor) keep the paint in the ambient light, but not the darkening.</summary>
+    public static void Ground(bool murky,bool clouds)
+    {
+        RenderingServer.GlobalShaderParameterSet("classic_painted",murky || !clouds); RenderingServer.GlobalShaderParameterSet("classic_bright",!murky);
     }
 
     /// <summary>The map's cloud map for the terrain and decal materials (null when the map has none).</summary>
@@ -124,8 +135,13 @@ public static class ClassicLighting
 
     /// <summary>A classic copy of an imported material; the copy remembers its source for code that derives
     /// per-instance variants (ghosts, gilded dummies) from the imported material.</summary>
-    public static ShaderMaterial Convert(BaseMaterial3D source,Texture2D? cloudMap,bool cloth = false)
+    public static ShaderMaterial Convert(BaseMaterial3D source,Texture2D? cloudMap,bool cloth = false,bool decal = false)
     {
+        if (source.ResourceName.StartsWith("WATER"))
+        {
+            var water = new ShaderMaterial { Shader = Shaders.TryGetValue("water",out var made) ? made : Shaders["water"] = new() { Code = WaterCode },ResourceName = source.ResourceName };
+            var deep = source.AlbedoColor; float light = deep.R*.3f+deep.G*.59f+deep.B*.11f; if (light > .11f) deep = new(deep.R*.11f/light,deep.G*.11f/light,deep.B*.11f/light); else if (light < .06f && light > .001f) deep = new(deep.R*.06f/light,deep.G*.06f/light,deep.B*.06f/light); water.SetShaderParameter("deep",deep); water.SetMeta(SourceMeta,source); return water;
+        }
         bool clouds = cloudMap != null;
         if (source.Uv1Scale != Vector3.One || source.Uv1Offset != Vector3.Zero || source.Uv1Triplanar)
             throw new InvalidOperationException("Classic lighting does not support transformed UVs: "+source.ResourceName);
@@ -137,9 +153,9 @@ public static class ClassicLighting
             _ => throw new InvalidOperationException("Unsupported transparency for classic lighting: "+source.Transparency) };
         string cull = source.CullMode switch { BaseMaterial3D.CullModeEnum.Disabled => "cull_disabled",BaseMaterial3D.CullModeEnum.Front => "cull_front",_ => "cull_back" };
         bool emission = source.EmissionEnabled,multiply = source.EmissionOperator == BaseMaterial3D.EmissionOperatorEnum.Multiply;
-        string key = $"{blend} {cull} {source.VertexColorUseAsAlbedo} {emission} {multiply} {clouds} {cloth}";
+        string key = $"{blend} {cull} {source.VertexColorUseAsAlbedo} {emission} {multiply} {clouds} {cloth} {decal}";
         if (!Shaders.TryGetValue(key,out var shader))
-            Shaders[key] = shader = new Shader { Code = MaterialCode(blend,cull,source.VertexColorUseAsAlbedo,emission,multiply,clouds,cloth) };
+            Shaders[key] = shader = new Shader { Code = MaterialCode(blend,cull,source.VertexColorUseAsAlbedo,emission,multiply,clouds,cloth,decal) };
         var material = new ShaderMaterial { Shader = shader,RenderPriority = source.RenderPriority,ResourceName = source.ResourceName };
         material.SetShaderParameter("albedo",source.AlbedoColor);
         if (source.AlbedoTexture != null) material.SetShaderParameter("albedo_texture",source.AlbedoTexture);
@@ -155,6 +171,21 @@ public static class ClassicLighting
         return material;
     }
 
+    private static readonly Dictionary<Material,Material?> Thinned = [];
+    /// <summary>Mac fork: the same material for a tree that thins out before a unit: every leaf drawn as far as the node's "thin" says. Null for a material that cannot.</summary>
+    public static Material? Thin(Material? material)
+    {
+        if (material is not ShaderMaterial { Shader: { } shader } whole) return null; if (Thinned.TryGetValue(material,out var known)) return known;
+        string key = "thin "+shader.GetRid().Id; if (!Shaders.TryGetValue(key,out var thin))
+        {
+            string code = shader.Code; int body = code.IndexOf("void fragment() {",StringComparison.Ordinal),end = body < 0 ? -1 : code.IndexOf("\n}",body,StringComparison.Ordinal); if (end < 0) return Thinned[material] = null;
+            string inside = code[body..end].Replace("ALPHA_SCISSOR_THRESHOLD = alpha_scissor;","if (color.a < alpha_scissor) discard; ALPHA = 1.0;"); if (!inside.Contains("ALPHA =")) inside += "\n    ALPHA = 1.0;";
+            code = code[..body]+"instance uniform float thin = 1.0;\n"+inside+"\n    ALPHA *= thin;"+code[end..]; code = code.Replace("blend_mix, depth_draw_opaque","depth_draw_opaque").Replace("blend_mix, depth_prepass_alpha","depth_draw_opaque").Replace("depth_draw_opaque","blend_mix, depth_draw_always");
+            Shaders[key] = thin = new Shader { Code = code };
+        }
+        var made = (ShaderMaterial)whole.Duplicate(); made.Shader = thin; return Thinned[material] = made;
+    }
+
     /// <summary>The imported material a classic one was made from, or the material itself.</summary>
     public static Material? Source(Material? material)
         => material is ShaderMaterial shader && shader.HasMeta(SourceMeta) ? shader.GetMeta(SourceMeta).As<Material>() : material;
@@ -167,9 +198,20 @@ public static class ClassicLighting
         return ImageTexture.CreateFromImage(image);
     }
 
-    private static string MaterialCode(string blend,string cull,bool vertexColor,bool emission,bool multiply,bool clouds,bool cloth = false)
+    private static string CloudCode => $"    return mix(vec3(classic_bright ? 2.0 : 1.0), min(2.0 * texture(cloud_map, world_position.xz / {MapLighting.CloudTileMetres.ToString("0.0###",System.Globalization.CultureInfo.InvariantCulture)} + TIME * classic_cloud_velocity).rgb, vec3(classic_bright ? 2.0 : 1.0)), classic_clouds);";
+
+    /// <summary>Mac fork: a model's lit colour saturates at 1, but the ground's does not before its doubled cloud stage: at sunset over the Iron
+    /// Hills, where the sun alone is 1.46, recordings show the ground half as bright again as a clamped sum would be.</summary>
+    private static string LitLimit(bool ground) => ground ? "float lit_limit() { return classic_bright && classic_clouds > 0.0 ? 4.0 : 1.0; }" : "float lit_limit() { return 1.0; }";
+
+    /// <summary>Mac fork: the same light for a skin that lies over the ground (corruption), which the original paints into the terrain itself.</summary>
+    public static string GroundShader(string uniforms,string vertex,string fragment) => string.Join('\n',["shader_type spatial;",
+        "render_mode blend_mix, cull_disabled, ambient_light_disabled, specular_disabled;",MaterialHeader,uniforms,
+        "vec3 cloud_shade() {",CloudCode,"}",LitLimit(true),"void vertex() { world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; diffuse = to_gamma(COLOR.rgb);",vertex,"}",
+        "void fragment() {",fragment,"}",MaterialLight]);
+
+    private static string MaterialCode(string blend,string cull,bool vertexColor,bool emission,bool multiply,bool clouds,bool cloth = false,bool decal = false)
     {
-        string tile = MapLighting.CloudTileMetres.ToString("0.0###",System.Globalization.CultureInfo.InvariantCulture);
         // A vertex colour is the source's diffuse (terrain paint and precomputed shadows): it scales the sun's light in
         // light(), not the texture, so its darkest shadows still get the ambient. Its alpha stays the surface's.
         var body = new List<string> { $"    vec4 color = albedo * texture(albedo_texture, UV){(vertexColor ? " * vec4(1.0, 1.0, 1.0, COLOR.a)" : "")};","    ALBEDO = color.rgb;" };
@@ -180,10 +222,13 @@ public static class ClassicLighting
         string mode = blend switch { "blend" => "blend_mix, depth_draw_opaque",
             "prepass" => "blend_mix, depth_prepass_alpha",_ => "depth_draw_opaque" }+", "+cull+", ambient_light_disabled, specular_disabled";
         string vertex = vertexColor ? "    diffuse = to_gamma(COLOR.rgb);" : "    diffuse = vec3(1.0);";
-        // Terrain stage MODULATE2X: twice the gamma-space cloud texel, saturating at 1, so clouds only shade.
-        string cloud = clouds ? $"    return mix(vec3(1.0), min(2.0 * texture(cloud_map, world_position.xz / {tile} + TIME * classic_cloud_velocity).rgb, vec3(1.0)), classic_clouds);"
-            : "    return vec3(1.0);";
-        return string.Join('\n',["shader_type spatial;",$"render_mode {mode};",MaterialHeader,"vec3 cloud_shade() {",cloud,"}","void vertex() {",
+        // Terrain stage MODULATE2X: twice the gamma-space cloud texel, saturating at 1, so clouds only shade. Mac fork: a map without clouds
+        // has nothing in that stage and shows the ground at twice its lit colour, as recordings of Cirith Gorgor do; and in a mission the clouds
+        // brighten too, as twice the texel does past the middle grey (recordings of the Iron Hills).
+        string cloud = clouds ? CloudCode : "    return vec3(1.0);";
+        // Mac fork: a decal is one picture on the ground: were it to repeat, its far edge would draw a thin dark line along the near one.
+        string header = decal ? MaterialHeader.Replace("sampler2D albedo_texture : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable","sampler2D albedo_texture : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_disable") : MaterialHeader;
+        return string.Join('\n',["shader_type spatial;",$"render_mode {mode};",header,"vec3 cloud_shade() {",cloud,"}",LitLimit(clouds),"void vertex() {",
             cloth ? ClothWave : "","    world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;",vertex,"}","void fragment() {",..body,"}",MaterialLight]);
     }
 
@@ -201,9 +246,32 @@ public static class ClassicLighting
             NORMAL = normalize(NORMAL - CUSTOM0.xyz * 0.12 * (step(CUSTOM0.w, 1.2) * wave + reach * slope));
         """;
 
+    /// <summary>Mac fork: water one sees the bed through: the lake's deep colour, a breath of its surface colour on slow ripples
+    /// and a glint, thinner at the shore. Adapter: the original's bump and reflection stages are not in the map.</summary>
+    private const string WaterCode = """
+        shader_type spatial;
+        render_mode blend_mix, unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+        uniform vec4 deep : source_color;
+        varying vec3 place; varying vec4 tint;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+        void vertex() { place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; tint = COLOR; }
+        void fragment() {
+            vec2 p = place.xz;
+            float a = noise(p * 0.9 + vec2(TIME * 0.35, TIME * 0.21)), b = noise(p * 1.7 - vec2(TIME * 0.27, TIME * 0.43)), wave = a * 0.6 + b * 0.4;
+            float glint = smoothstep(0.70, 0.86, wave);
+            ALBEDO = deep.rgb * (0.75 + 0.5 * wave) + tint.rgb * (0.03 + 0.05 * wave) + vec3(0.10, 0.12, 0.13) * glint;
+            ALPHA = clamp(tint.a * 1.45, 0.0, 0.82);
+        }
+        """;
+
     private const string MaterialHeader = """
         global uniform vec3 classic_ambient;
         global uniform vec3 classic_sun;
+        global uniform vec3 classic_tone;
+        global uniform bool classic_painted;
+        global uniform bool classic_bright;
         global uniform float classic_clouds;
         global uniform vec2 classic_cloud_velocity;
         uniform sampler2D cloud_map : hint_default_white, filter_linear_mipmap, repeat_enable;
@@ -234,8 +302,8 @@ public static class ClassicLighting
                 // Gamma-space ambient + diffuse x sun x N.L, clamped like Direct3D 9's lit vertex colour, shaded by the
                 // ground's clouds, then to linear once.
                 float lambert = max(dot(NORMAL, LIGHT), 0.0);
-                vec3 lit = clamp(classic_ambient + diffuse * classic_sun * lambert * ATTENUATION, 0.0, 1.0);
-                DIFFUSE_LIGHT += to_linear(lit * cloud_shade());
+                vec3 lit = clamp((classic_painted ? diffuse : vec3(1.0)) * classic_ambient + diffuse * classic_sun * lambert * ATTENUATION, 0.0, lit_limit());
+                DIFFUSE_LIGHT += to_linear(lit * cloud_shade() * classic_tone);
             } else {
                 DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * max(dot(NORMAL, LIGHT), 0.0) / PI;
             }
@@ -249,6 +317,8 @@ public static class ClassicLighting
         uniform sampler2D top_texture : source_color, filter_linear_mipmap, repeat_disable;
         uniform sampler2D bottom_texture : source_color, filter_linear_mipmap, repeat_disable;
         uniform vec3 sky_color : source_color = vec3(1.0);
+        global uniform bool classic_bright;
+        global uniform bool classic_painted;
 
         void sky() {
             vec3 d = EYEDIR;
@@ -263,6 +333,8 @@ public static class ClassicLighting
                 color = texture(side_texture, vec2(d.x * sign(d.z), -d.y) / a.z * 0.5 + 0.5).rgb;
             }
             COLOR = color * sky_color;
+            // Mac fork: a mission's camera sees the sky below the horizon only through the hairline seams between the terrain's blocks.
+            if ((classic_bright || classic_painted) && d.y < -0.1) COLOR = vec3(0.004);
         }
         """;
 }
